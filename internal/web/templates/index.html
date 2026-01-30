@@ -452,12 +452,14 @@
         }
 
         document.getElementById('prevMonth').addEventListener('click', () => {
+            currentDate.setDate(1); 
             currentDate.setMonth(currentDate.getMonth() - 1);
             updateMonthDisplay();
             updateChartAndLegend();
         });
 
         document.getElementById('nextMonth').addEventListener('click', () => {
+            currentDate.setDate(1);
             currentDate.setMonth(currentDate.getMonth() + 1);
             updateMonthDisplay();
             updateChartAndLegend();

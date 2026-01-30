@@ -533,9 +533,9 @@ func generateExpensesFromRecurring(recExp RecurringExpense, fromToday bool) []Ex
 			case "weekly":
 				currentDate = currentDate.AddDate(0, 0, 7)
 			case "monthly":
-				currentDate = currentDate.AddDate(0, 1, 0)
+				currentDate = addMonthsClamped(currentDate, 1)
 			case "yearly":
-				currentDate = currentDate.AddDate(1, 0, 0)
+				currentDate = addMonthsClamped(currentDate, 12)
 			default:
 				return expenses // Stop if interval is invalid
 			}
@@ -567,12 +567,30 @@ func generateExpensesFromRecurring(recExp RecurringExpense, fromToday bool) []Ex
 		case "weekly":
 			currentDate = currentDate.AddDate(0, 0, 7)
 		case "monthly":
-			currentDate = currentDate.AddDate(0, 1, 0)
+			currentDate = addMonthsClamped(currentDate, 1)
 		case "yearly":
-			currentDate = currentDate.AddDate(1, 0, 0)
+			currentDate = addMonthsClamped(currentDate, 12)
 		default:
 			return expenses
 		}
 	}
 	return expenses
+}
+
+func addMonthsClamped(t time.Time, months int) time.Time {
+    y, m, d := t.Date()
+    hh, mm, ss := t.Clock()
+    ns := t.Nanosecond()
+    loc := t.Location()
+
+    base := time.Date(y, m, 1, hh, mm, ss, ns, loc).AddDate(0, months, 0)
+
+    lastDay := time.Date(base.Year(), base.Month()+1, 0, 0, 0, 0, 0, loc).Day()
+
+    // Clamp day if original day is greater than last day of target month
+    if d > lastDay {
+        d = lastDay
+    }
+
+    return time.Date(base.Year(), base.Month(), d, hh, mm, ss, ns, loc)
 }

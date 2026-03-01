@@ -1,0 +1,30 @@
+{
+    "build": {
+        "dockerfile": "Dockerfile"
+    },
+    "containerEnv": {
+        "WORKSPACE": "$containerWorkspaceFolder"
+    },
+    "appPort": [
+        "8080:8080",
+        "5000:5000"
+    ],
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "terminal.integrated.shell.linux": "/bin/zsh"
+            },
+            "extensions": [
+                "golang.go"
+            ]
+        }
+    },
+    // "features": {
+    //     "ghcr.io/devcontainers/features/common-utils": {
+    //         "installZsh": true,
+    //         "installOhMyZsh": true,
+    //         "installOhMyZshConfig": true,
+    //         "configureZshAsDefaultShell": true
+    //     }
+    // }
+}

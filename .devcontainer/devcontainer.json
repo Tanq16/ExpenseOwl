@@ -12,10 +12,12 @@
     "customizations": {
         "vscode": {
             "settings": {
-                "terminal.integrated.shell.linux": "/bin/zsh"
+                "terminal.integrated.shell.linux": "/bin/zsh",
+            "bruno.defaultCollectionLocation": "$WORKSPACE/bruno/ExpenseOwl API"
             },
             "extensions": [
-                "golang.go"
+                "golang.go",
+                "bruno-api-client.bruno"
             ]
         }
     },

@@ -116,6 +116,19 @@
 
     <script src="/functions.js"></script>
     <script>
+        // Set base URL for API calls
+        const API_BASE_URL = "{{API_BASE_URL}}";
+        
+        // Override fetch to use the base URL
+        const originalFetch = window.fetch;
+        window.fetch = function(resource, init) {
+            if (resource.startsWith('/api/')) {
+                resource = API_BASE_URL + resource;
+            }
+            return originalFetch.call(window, resource, init);
+        };
+    </script>
+    <script>
         let currentCurrency = 'usd';
         let currentDate = new Date();
         let allExpenses = [];
@@ -304,7 +317,7 @@
 
         async function initialize() {
             try {
-                const configResponse = await fetch('/config');
+                const configResponse = await fetch('/api/config');
                 if (!configResponse.ok) throw new Error('Failed to fetch configuration');
                 const config = await configResponse.json();
                 const categorySelect = document.getElementById('category');
@@ -314,7 +327,7 @@
                 currentCurrency = config.currency;
                 startDate = config.startDate;
                 
-                const response = await fetch('/expenses');
+                const response = await fetch('/api/expenses');
                 if (!response.ok) throw new Error('Failed to fetch data');
                 const data = await response.json();
                 allExpenses = Array.isArray(data) ? data : (data && Array.isArray(data.expenses) ? data.expenses : []);

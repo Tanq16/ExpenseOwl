@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/pwa/icon-192.png">
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="./style.css">
     <script>
         (function() {
             const theme = localStorage.getItem('theme') || 'system';
@@ -138,6 +138,19 @@
     </div>
 
     <script src="/functions.js"></script>
+    <script>
+        // Set base URL for API calls
+        const API_BASE_URL = "{{API_BASE_URL}}";
+        
+        // Override fetch to use the base URL
+        const originalFetch = window.fetch;
+        window.fetch = function(resource, init) {
+            if (resource.startsWith('/api/')) {
+                resource = API_BASE_URL + resource;
+            }
+            return originalFetch.call(window, resource, init);
+        };
+    </script>
     <script>
         let currentCurrency = 'usd';
         let startDate = 1;
@@ -333,7 +346,7 @@
 
         async function initialize() {
             try {
-                const configResponse = await fetch('/config');
+                const configResponse = await fetch('/api/config');
                 if (!configResponse.ok) throw new Error('Failed to fetch configuration');
                 const config = await configResponse.json();
                 const categorySelect = document.getElementById('category');
@@ -343,7 +356,7 @@
                 currentCurrency = config.currency;
                 startDate = config.startDate;
                 
-                const response = await fetch('/expenses');
+                const response = await fetch('/api/expenses');
                 if (!response.ok) throw new Error('Failed to fetch data');
                 const data = await response.json();
                 allExpenses = Array.isArray(data) ? data : (data && Array.isArray(data.expenses) ? data.expenses : []);
@@ -491,7 +504,7 @@
                 tags: Array.from(selectedTags)
             };
             try {
-                const response = await fetch('/expense', {
+                const response = await fetch('/api/expense', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(formData)

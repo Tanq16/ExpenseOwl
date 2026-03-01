@@ -246,6 +246,19 @@
 
     <script src="/functions.js"></script>
     <script>
+        // Set base URL for API calls
+        const API_BASE_URL = "{{API_BASE_URL}}";
+        
+        // Override fetch to use the base URL
+        const originalFetch = window.fetch;
+        window.fetch = function(resource, init) {
+            if (resource.startsWith('/api/')) {
+                resource = API_BASE_URL + resource;
+            }
+            return originalFetch.call(window, resource, init);
+        };
+    </script>
+    <script>
         let categories = [];
         let allTags = new Set();
         let addFormSelectedTags = new Set();
@@ -375,7 +388,7 @@
                 return;
             }
             try {
-                const response = await fetch('/categories/edit', {
+                const response = await fetch('/api/categories/edit', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(categories)
@@ -493,7 +506,7 @@
         async function saveCurrency() {
             const currencyCode = document.getElementById('currencySelect').value;
             try {
-                const response = await fetch('/currency/edit', {
+                const response = await fetch('/api/currency/edit', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(currencyCode)
@@ -517,7 +530,7 @@
         async function saveStartDate() {
             const startDateValue = document.getElementById("startDate").value;
             try {
-                const response = await fetch('/startdate/edit', {
+                const response = await fetch('/api/startdate/edit', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(parseInt(startDateValue, 10))
@@ -531,7 +544,7 @@
         
         async function fetchAndRenderRecurringExpenses() {
             try {
-                const response = await fetch('/recurring-expenses');
+                const response = await fetch('/api/recurring-expenses');
                 if (!response.ok) throw new Error('Failed to fetch recurring expenses');
                 recurringExpenses = await response.json() || [];
                 renderRecurringExpenses(recurringExpenses);
@@ -692,7 +705,7 @@
             summaryDiv.style.display = 'none';
 
             try {
-                const response = await fetch('/import/csv', {
+                const response = await fetch('/api/import/csv', {
                     method: 'POST',
                     body: formData
                 });
@@ -736,7 +749,7 @@
             summaryDiv.style.display = 'none';
 
             try {
-                const response = await fetch('/import/csvold', {
+                const response = await fetch('/api/import/csvold', {
                     method: 'POST',
                     body: formData
                 });
@@ -770,9 +783,9 @@
         async function initialize() {
             try {
                 const [configResponse, expensesResponse, recurringExpensesResponse] = await Promise.all([
-                    fetch('/config'),
-                    fetch('/expenses'),
-                    fetch('/recurring-expenses')
+                    fetch('/api/config'),
+                    fetch('/api/expenses'),
+                    fetch('/api/recurring-expenses')
                 ]);
                 if (!configResponse.ok) throw new Error('Failed to fetch configuration');
                 const config = await configResponse.json();
@@ -796,7 +809,7 @@
                 renderRecurringExpenses(recurringExpenses);
 
                 createTagInput('tags-input', 'selected-tags', 'tags-dropdown', addFormSelectedTags);
-                fetch('/version').then(r => r.ok ? r.text() : 'dev').then(version => {
+                fetch('/api/version').then(r => r.ok ? r.text() : 'dev').then(version => {
                     const link = document.getElementById('version-link');
                     link.textContent = version;
                     if (version !== 'dev') link.href = `https://github.com/tanq16/expenseowl/releases/tag/${version}`;
@@ -854,7 +867,7 @@
             };
 
             try {
-                const response = await fetch('/recurring-expense', {
+                const response = await fetch('/api/recurring-expense', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(formData)

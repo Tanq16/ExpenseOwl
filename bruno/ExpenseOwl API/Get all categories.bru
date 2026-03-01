@@ -1,0 +1,42 @@
+meta {
+  name: Get all categories
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/categories
+  body: none
+  auth: inherit
+}
+
+example {
+  name: 200 Response
+  description: Categories retrieved successfully
+  
+  request: {
+    url: {{baseUrl}}/api/categories
+    method: GET
+    mode: none
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        [
+          ""
+        ]
+      '''
+    }
+  }
+}

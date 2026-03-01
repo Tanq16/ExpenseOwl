@@ -1,0 +1,77 @@
+meta {
+  name: Add a recurring expense
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{baseUrl}}/api/recurring-expenses
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "id": "",
+    "name": "",
+    "amount": 0,
+    "currency": "",
+    "tags": [],
+    "category": "",
+    "startDate": "",
+    "interval": "daily",
+    "occurrences": 0
+  }
+}
+
+example {
+  name: 201 Response
+  description: Recurring expense added successfully
+  
+  request: {
+    url: {{baseUrl}}/api/recurring-expenses
+    method: PUT
+    mode: json
+    body:json: {
+      {
+        "id": "",
+        "name": "",
+        "amount": 0,
+        "currency": "",
+        "tags": [],
+        "category": "",
+        "startDate": "",
+        "interval": "daily",
+        "occurrences": 0
+      }
+    }
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 201
+      text: Created
+    }
+  
+    body: {
+      type: json
+      content: '''
+        {
+          "id": "",
+          "name": "",
+          "amount": 0,
+          "currency": "",
+          "tags": [],
+          "category": "",
+          "startDate": "",
+          "interval": "daily",
+          "occurrences": 0
+        }
+      '''
+    }
+  }
+}

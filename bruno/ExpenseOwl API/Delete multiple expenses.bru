@@ -1,0 +1,53 @@
+meta {
+  name: Delete multiple expenses
+  type: http
+  seq: 12
+}
+
+delete {
+  url: {{baseUrl}}/api/expenses/delete-multiple
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "ids": []
+  }
+}
+
+example {
+  name: 200 Response
+  description: Expenses deleted successfully
+  
+  request: {
+    url: {{baseUrl}}/api/expenses/delete-multiple
+    method: DELETE
+    mode: json
+    body:json: {
+      {
+        "ids": []
+      }
+    }
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        {
+          "status": ""
+        }
+      '''
+    }
+  }
+}

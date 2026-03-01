@@ -1,0 +1,82 @@
+meta {
+  name: Edit an expense
+  type: http
+  seq: 10
+}
+
+put {
+  url: {{baseUrl}}/api/expenses/edit
+  body: json
+  auth: inherit
+}
+
+params:query {
+  id: 
+}
+
+body:json {
+  {
+    "id": "",
+    "recurringID": "",
+    "name": "",
+    "tags": [],
+    "category": "",
+    "amount": 0,
+    "currency": "",
+    "date": ""
+  }
+}
+
+example {
+  name: 200 Response
+  description: Expense edited successfully
+  
+  request: {
+    url: {{baseUrl}}/api/expenses/edit
+    method: PUT
+    mode: json
+    params:query: {
+      id: 
+    }
+  
+    body:json: {
+      {
+        "id": "",
+        "recurringID": "",
+        "name": "",
+        "tags": [],
+        "category": "",
+        "amount": 0,
+        "currency": "",
+        "date": ""
+      }
+    }
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        {
+          "id": "",
+          "recurringID": "",
+          "name": "",
+          "tags": [],
+          "category": "",
+          "amount": 0,
+          "currency": "",
+          "date": ""
+        }
+      '''
+    }
+  }
+}

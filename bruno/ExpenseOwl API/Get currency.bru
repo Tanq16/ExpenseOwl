@@ -1,0 +1,40 @@
+meta {
+  name: Get currency
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/currency
+  body: none
+  auth: inherit
+}
+
+example {
+  name: 200 Response
+  description: Currency retrieved successfully
+  
+  request: {
+    url: {{baseUrl}}/api/currency
+    method: GET
+    mode: none
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+  
+      '''
+    }
+  }
+}

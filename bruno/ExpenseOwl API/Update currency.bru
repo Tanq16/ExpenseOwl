@@ -1,0 +1,49 @@
+meta {
+  name: Update currency
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/api/currency
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {}
+}
+
+example {
+  name: 200 Response
+  description: Currency updated successfully
+  
+  request: {
+    url: {{baseUrl}}/api/currency
+    method: PUT
+    mode: json
+    body:json: {
+      {}
+    }
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        {
+          "status": ""
+        }
+      '''
+    }
+  }
+}

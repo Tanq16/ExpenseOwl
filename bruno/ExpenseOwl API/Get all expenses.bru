@@ -1,0 +1,51 @@
+meta {
+  name: Get all expenses
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/expenses
+  body: none
+  auth: inherit
+}
+
+example {
+  name: 200 Response
+  description: Expenses retrieved successfully
+  
+  request: {
+    url: {{baseUrl}}/api/expenses
+    method: GET
+    mode: none
+  }
+  
+  response: {
+    headers: {
+      Content-Type: application/json
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        [
+          {
+            "id": "",
+            "recurringID": "",
+            "name": "",
+            "tags": [],
+            "category": "",
+            "amount": 0,
+            "currency": "",
+            "date": ""
+          }
+        ]
+      '''
+    }
+  }
+}

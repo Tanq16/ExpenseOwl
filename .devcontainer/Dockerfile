@@ -23,10 +23,7 @@ ENV NODE_ENV=development
 WORKDIR $WORKSPACE
 
 # Install TypeScript and React globally (optional, can also be project-specific)
-RUN npm install -g typescript
-
-# Install additional tools (optional)
-RUN npm install -g nodemon
+RUN npm install -g typescript nodemon @usebruno/cli
 
 RUN echo "exec zsh" >> ~/.bashrc
 

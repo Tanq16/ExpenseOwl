@@ -9,32 +9,3 @@ get {
   body: none
   auth: inherit
 }
-
-example {
-  name: 200 Response
-  description: Start date retrieved successfully
-  
-  request: {
-    url: {{baseUrl}}/api/startDate
-    method: GET
-    mode: none
-  }
-  
-  response: {
-    headers: {
-      Content-Type: application/json
-    }
-  
-    status: {
-      code: 200
-      text: OK
-    }
-  
-    body: {
-      type: json
-      content: '''
-        0
-      '''
-    }
-  }
-}

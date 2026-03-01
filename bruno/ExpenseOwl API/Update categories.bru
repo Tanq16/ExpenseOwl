@@ -15,39 +15,3 @@ body:json {
     {}
   ]
 }
-
-example {
-  name: 200 Response
-  description: Categories updated successfully
-  
-  request: {
-    url: {{baseUrl}}/api/categories
-    method: PUT
-    mode: json
-    body:json: {
-      [
-        {}
-      ]
-    }
-  }
-  
-  response: {
-    headers: {
-      Content-Type: application/json
-    }
-  
-    status: {
-      code: 200
-      text: OK
-    }
-  
-    body: {
-      type: json
-      content: '''
-        {
-          "status": ""
-        }
-      '''
-    }
-  }
-}

@@ -14,38 +14,3 @@ params:query {
   id: 
   ~removeAll: 
 }
-
-example {
-  name: 200 Response
-  description: Recurring expense deleted successfully
-  
-  request: {
-    url: {{baseUrl}}/api/recurring-expenses/delete
-    method: DELETE
-    mode: none
-    params:query: {
-      id: 
-      ~removeAll: 
-    }
-  }
-  
-  response: {
-    headers: {
-      Content-Type: application/json
-    }
-  
-    status: {
-      code: 200
-      text: OK
-    }
-  
-    body: {
-      type: json
-      content: '''
-        {
-          "status": ""
-        }
-      '''
-    }
-  }
-}

@@ -13,37 +13,3 @@ delete {
 params:query {
   id: 
 }
-
-example {
-  name: 200 Response
-  description: Expense deleted successfully
-  
-  request: {
-    url: {{baseUrl}}/api/expenses/delete
-    method: DELETE
-    mode: none
-    params:query: {
-      id: 
-    }
-  }
-  
-  response: {
-    headers: {
-      Content-Type: application/json
-    }
-  
-    status: {
-      code: 200
-      text: OK
-    }
-  
-    body: {
-      type: json
-      content: '''
-        {
-          "status": ""
-        }
-      '''
-    }
-  }
-}

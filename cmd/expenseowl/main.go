@@ -30,41 +30,6 @@ func runServer(port int) {
 
 			// Handle preflight requests
 			if r.Method == "OPTIONS" {
-			
-	// UI Handlers
-	http.HandleFunc("/", corsHandler(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		if err := web.ServeTemplate(w, "index.html"); err != nil {
-			log.Printf("HTTP ERROR: Failed to serve template: %v", err)
-			http.Error(w, "Failed to serve template", http.StatusInternalServerError)
-			return
-		}
-	}))
-	http.HandleFunc("/table", corsHandler(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/table" {
-			http.NotFound(w, r)
-			return
-		}
-		if err := web.ServeTemplate(w, "table.html"); err != nil {
-			log.Printf("HTTP ERROR: Failed to serve template: %v", err)
-			http.Error(w, "Failed to serve template", http.StatusInternalServerError)
-			return
-		}
-	}))
-	http.HandleFunc("/settings", corsHandler(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/settings" {
-			http.NotFound(w, r)
-			return
-		}
-		if err := web.ServeTemplate(w, "settings.html"); err != nil {
-			log.Printf("HTTP ERROR: Failed to serve template: %v", err)
-			http.Error(w, "Failed to serve template", http.StatusInternalServerError)
-			return
-		}
-	}))	w.WriteHeader(http.StatusOK)
 				return
 			}
 

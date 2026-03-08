@@ -387,7 +387,7 @@
         async function confirmDelete() {
             if (!expenseToDelete) return;
             try {
-                const response = await fetch(`/expense/delete?id=${expenseToDelete}`, {
+                const response = await fetch(`/api/expense/delete?id=${expenseToDelete}`, {
                     method: 'DELETE'
                 });
                 if (!response.ok) {
@@ -425,7 +425,7 @@
                 tags: Array.from(selectedTags)
             };
             try {
-                const url = editId ? `/expense/edit?id=${editId}` : '/expense';
+                const url = editId ? `/api/expense/edit?id=${editId}` : '/api/expense';
                 const response = await fetch(url, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },

@@ -95,7 +95,7 @@
                 <h2 align="center">Import/Export Data</h2>
                 <div class="export-buttons">
                     <div class="export-options">
-                        <a href="/export/csv" id="csv-export-file" class="nav-button" download="expenses.csv">Export to CSV</a>
+                        <a href="#" id="csv-export-file" class="nav-button" onclick="exportCSV()">Export to CSV</a>
                     </div>
                     <div class="import-option">
                         <label for="csv-import-file" class="nav-button">Import from CSV</label>
@@ -257,6 +257,27 @@
             }
             return originalFetch.call(window, resource, init);
         };
+        
+        // Function to handle CSV export
+        async function exportCSV() {
+            try {
+                const response = await fetch('/api/export/csv');
+                if (!response.ok) throw new Error('Failed to export CSV');
+                
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'expenses.csv';
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(url);
+                document.body.removeChild(a);
+            } catch (error) {
+                console.error('Error exporting CSV:', error);
+                alert('Failed to export CSV: ' + error.message);
+            }
+        }
     </script>
     <script>
         let categories = [];
@@ -624,7 +645,7 @@
         async function confirmRecurringDelete(removeAll) {
             if (!recurringExpenseToDelete) return;
             try {
-                const response = await fetch(`/recurring-expense/delete?id=${recurringExpenseToDelete}&removeAll=${removeAll}`, { method: 'DELETE' });
+                const response = await fetch(`/api/recurring-expense/delete?id=${recurringExpenseToDelete}&removeAll=${removeAll}`, { method: 'DELETE' });
                 if (!response.ok) throw new Error('Failed to delete recurring expense');
                 showMessage('recurringExpenseMessage', 'Recurring expense deleted successfully', true);
                 fetchAndRenderRecurringExpenses();
@@ -675,7 +696,7 @@
             };
             
             try {
-                const response = await fetch(`/recurring-expense/edit?id=${recurringExpenseToEdit.id}&updateAll=${updateAll}`, {
+                const response = await fetch(`/api/recurring-expense/edit?id=${recurringExpenseToEdit.id}&updateAll=${updateAll}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(updatedData)

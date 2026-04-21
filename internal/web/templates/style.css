@@ -275,6 +275,27 @@ header {
     font-weight: 600;
 }
 
+.sortable-th {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.sortable-th:hover {
+    opacity: 0.75;
+}
+
+.sort-icon {
+    margin-left: 0.3rem;
+    font-size: 0.7em;
+    opacity: 0.35;
+}
+
+.sort-icon.active {
+    opacity: 1;
+    color: var(--accent);
+}
+
 .expense-table tr:last-child td {
     border-bottom: none;
 }

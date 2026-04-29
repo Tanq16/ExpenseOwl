@@ -183,7 +183,7 @@ func (s *jsonStore) GetStartDate() (int, error) {
 }
 
 func (s *jsonStore) UpdateStartDate(startDate int) error {
-	if startDate < 1 || startDate > 31 {
+	if startDate < -31 || startDate > 31 {
 		return fmt.Errorf("invalid start date: %d", startDate)
 	}
 	s.mu.Lock()

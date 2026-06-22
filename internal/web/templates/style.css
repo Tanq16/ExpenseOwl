@@ -185,7 +185,7 @@ header {
 
 .amount {
     font-family: monospace;
-    color: var(--text-secondary);
+    font-size: 1rem;
 }
 
 .no-data {
@@ -279,7 +279,7 @@ header {
     border-bottom: none;
 }
 
-.date-column {
+.date-column, .tags-column, .card-column, .purchase-date-column, .interval-column {
     color: var(--text-secondary);
 }
 

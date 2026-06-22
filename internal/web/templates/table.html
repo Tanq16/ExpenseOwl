@@ -320,9 +320,9 @@
                         <tr>
                             <th class="sortable ${sortClass('name')}" onclick="handleSort('name')">Name <i class="fa-solid ${sortIcon('name')}"></i></th>
                             <th class="sortable ${sortClass('category')}" onclick="handleSort('category')">Category <i class="fa-solid ${sortIcon('category')}"></i></th>
-                            ${hasTags ? `<th class="tags-column sortable ${sortClass('tags')}" onclick="handleSort('tags')">Tags <i class="fa-solid ${sortIcon('tags')}"></i></th>` : ''}
                             <th class="sortable ${sortClass('amount')}" onclick="handleSort('amount')">Amount <i class="fa-solid ${sortIcon('amount')}"></i></th>
                             <th class="date-header sortable ${sortClass('date')}" onclick="handleSort('date')">Date <i class="fa-solid ${sortIcon('date')}"></i></th>
+                            ${hasTags ? `<th class="tags-column sortable ${sortClass('tags')}" onclick="handleSort('tags')">Tags <i class="fa-solid ${sortIcon('tags')}"></i></th>` : ''}
                             ${hasCards ? `<th class="sortable ${sortClass('card')}" onclick="handleSort('card')">Card <i class="fa-solid ${sortIcon('card')}"></i></th>` : ''}
                             ${hasPurchaseDates ? `<th class="sortable ${sortClass('purchasedate')}" onclick="handleSort('purchasedate')">Purchase Date <i class="fa-solid ${sortIcon('purchasedate')}"></i></th>` : ''}
                             ${hasRecurringWithCard ? '<th>Interval</th>' : ''}
@@ -337,12 +337,12 @@
                             <tr>
                                 <td>${escapeHTML(expense.name)}</td>
                                 <td>${escapeHTML(expense.category)}</td>
-                                ${hasTags ? `<td class="tags-column">${(expense.tags || []).map(escapeHTML).join(', ')}</td>` : ''}
                                 <td class="amount">${formatCurrency(expense.amount)}</td>
                                 <td class="date-column">${formatDateShort(expense.date)}</td>
-                                ${hasCards ? `<td>${card ? escapeHTML(card.name) : ''}</td>` : ''}
-                                ${hasPurchaseDates ? `<td>${purchaseDateValid ? formatDateShort(expense.purchaseDate) : ''}</td>` : ''}
-                                ${hasRecurringWithCard ? `<td>${occurrenceMap[expense.id] || ''}</td>` : ''}
+                                ${hasTags ? `<td class="tags-column">${(expense.tags || []).map(escapeHTML).join(', ')}</td>` : ''}
+                                ${hasCards ? `<td class="card-column">${card ? escapeHTML(card.name) : ''}</td>` : ''}
+                                ${hasPurchaseDates ? `<td class="purchase-date-column">${purchaseDateValid ? formatDateShort(expense.purchaseDate) : ''}</td>` : ''}
+                                ${hasRecurringWithCard ? `<td class="interval-column">${occurrenceMap[expense.id] || ''}</td>` : ''}
                                 <td>
                                     <button class="edit-button" onclick="editExpenseByIndex(${index})">
                                         <i class="fa-solid fa-pen-to-square"></i>

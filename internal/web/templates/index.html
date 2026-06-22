@@ -258,7 +258,9 @@
                     cardTotals[exp.cardID].total += Math.abs(exp.amount);
                 }
             }
-            const cardIDs = Object.keys(cardTotals);
+            const cardIDs = Object.keys(cardTotals).sort((a, b) =>
+                new Date(cardTotals[a].dueDate) - new Date(cardTotals[b].dueDate)
+            );
             if (cardIDs.length === 0) {
                 section.style.display = 'none';
                 return;

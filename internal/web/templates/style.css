@@ -499,6 +499,41 @@ header {
     color: #EF4444;
 }
 
+.card-payments-container {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+}
+
+.card-payment-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background-color: rgba(99, 102, 241, 0.08);
+    border-radius: 8px;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.82rem;
+}
+
+.card-payment-icon {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.card-payment-name {
+    color: var(--text-secondary);
+}
+
+.card-payment-amount {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.card-payment-due {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+}
+
 .import-section {
     margin-top: 1.5rem;
     padding-top: 1.5rem;
@@ -753,6 +788,14 @@ header {
 
     .cashflow-label {
         margin-bottom: 0.25rem;
+    }
+
+    .card-payments-container {
+        gap: 0.5rem;
+    }
+
+    .card-payment-item {
+        font-size: 0.8rem;
     }
 
     .import-options {

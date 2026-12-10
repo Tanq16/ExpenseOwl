@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"strings"
 	"time"
 
@@ -82,7 +83,8 @@ func InitializePostgresStore(baseConfig SystemConfig) (Storage, error) {
 }
 
 func makeDBURL(baseConfig SystemConfig) string {
-	return fmt.Sprintf("postgres://%s:%s@%s?sslmode=%s", baseConfig.StorageUser, baseConfig.StoragePass, baseConfig.StorageURL, baseConfig.StorageSSL)
+	userInfo := url.UserPassword(baseConfig.StorageUser, baseConfig.StoragePass).String()
+	return fmt.Sprintf("postgres://%s@%s?sslmode=%s", userInfo, baseConfig.StorageURL, baseConfig.StorageSSL)
 }
 
 func createTables(db *sql.DB) error {

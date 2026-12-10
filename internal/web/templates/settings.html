@@ -149,6 +149,7 @@
                     <select id="recurringInterval" required>
                         <option value="daily">Daily</option>
                         <option value="weekly">Weekly</option>
+                        <option value="biweekly">Bi-weekly</option>
                         <option value="monthly">Monthly</option>
                         <option value="yearly">Yearly</option>
                     </select>
@@ -227,6 +228,7 @@
                     <select id="editRecurringInterval" required>
                         <option value="daily">Daily</option>
                         <option value="weekly">Weekly</option>
+                        <option value="biweekly">Bi-weekly</option>
                         <option value="monthly">Monthly</option>
                         <option value="yearly">Yearly</option>
                     </select>
@@ -590,6 +592,7 @@
                     switch(r.interval) {
                         case 'daily': nextDate.setDate(nextDate.getDate() + 1); break;
                         case 'weekly': nextDate.setDate(nextDate.getDate() + 7); break;
+                        case 'biweekly': nextDate.setDate(nextDate.getDate() + 14); break;
                         case 'monthly': nextDate.setMonth(nextDate.getMonth() + 1); break;
                         case 'yearly': nextDate.setFullYear(nextDate.getFullYear() + 1); break;
                     }
@@ -600,6 +603,7 @@
                     switch(r.interval) {
                         case 'daily': nextDate.setDate(nextDate.getDate() + 1); break;
                         case 'weekly': nextDate.setDate(nextDate.getDate() + 7); break;
+                        case 'biweekly': nextDate.setDate(nextDate.getDate() + 14); break;
                         case 'monthly': nextDate.setMonth(nextDate.getMonth() + 1); break;
                         case 'yearly': nextDate.setFullYear(nextDate.getFullYear() + 1); break;
                     }

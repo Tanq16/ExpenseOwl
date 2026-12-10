@@ -248,13 +248,14 @@ func (e *RecurringExpense) Validate() error {
 		return fmt.Errorf("start date for recurring expense must be specified")
 	}
 	validIntervals := map[string]bool{
-		"daily":   true,
-		"weekly":  true,
-		"monthly": true,
-		"yearly":  true,
+		"daily":    true,
+		"weekly":   true,
+		"biweekly": true,
+		"monthly":  true,
+		"yearly":   true,
 	}
 	if !validIntervals[e.Interval] {
-		return fmt.Errorf("invalid interval: '%s'. Must be one of 'daily', 'weekly', 'monthly', or 'yearly'", e.Interval)
+		return fmt.Errorf("invalid interval: '%s'. Must be one of 'daily', 'weekly', 'biweekly', 'monthly', or 'yearly'", e.Interval)
 	}
 	return nil
 }

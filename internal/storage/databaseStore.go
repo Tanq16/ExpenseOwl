@@ -550,6 +550,8 @@ func generateExpensesFromRecurring(recExp RecurringExpense, fromToday bool) []Ex
 				currentDate = currentDate.AddDate(0, 0, 1)
 			case "weekly":
 				currentDate = currentDate.AddDate(0, 0, 7)
+			case "biweekly":
+				currentDate = currentDate.AddDate(0, 0, 14)
 			case "monthly":
 				currentDate = currentDate.AddDate(0, 1, 0)
 			case "yearly":
@@ -589,6 +591,8 @@ func generateExpensesFromRecurring(recExp RecurringExpense, fromToday bool) []Ex
 			currentDate = currentDate.AddDate(0, 0, 1)
 		case "weekly":
 			currentDate = currentDate.AddDate(0, 0, 7)
+		case "biweekly":
+			currentDate = currentDate.AddDate(0, 0, 14)
 		case "monthly":
 			currentDate = currentDate.AddDate(0, 1, 0)
 		case "yearly":

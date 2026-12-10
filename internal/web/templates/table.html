@@ -134,7 +134,55 @@
         let allTags = new Set();
         let selectedTags = new Set();
         let rates = {};
-            
+        let sortColumn = 'date';
+        let sortDirection = 'desc';
+
+        function getSortIcon(col) {
+            if (sortColumn !== col) {
+                return `<i class="fa-solid fa-sort sort-icon"></i>`;
+            }
+            const icon = sortDirection === 'asc' ? 'fa-sort-up' : 'fa-sort-down';
+            return `<i class="fa-solid ${icon} sort-icon active"></i>`;
+        }
+
+        function sortExpenses(expenses) {
+            return expenses.slice().sort((a, b) => {
+                let valA, valB;
+                switch (sortColumn) {
+                    case 'name':
+                        valA = a.name.toLowerCase();
+                        valB = b.name.toLowerCase();
+                        break;
+                    case 'category':
+                        valA = a.category.toLowerCase();
+                        valB = b.category.toLowerCase();
+                        break;
+                    case 'amount':
+                        valA = a.amount;
+                        valB = b.amount;
+                        break;
+                    case 'date':
+                    default:
+                        valA = new Date(a.date);
+                        valB = new Date(b.date);
+                        break;
+                }
+                if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
+                if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+        }
+
+        function setSortColumn(col) {
+            if (sortColumn === col) {
+                sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+            } else {
+                sortColumn = col;
+                sortDirection = col === 'date' ? 'desc' : 'asc';
+            }
+            expensesForTable = sortExpenses(expensesForTable);
+            document.getElementById('tableContainer').innerHTML = createTable(expensesForTable);
+        }
         function createTable(expenses) {
             if (!expenses || expenses.length === 0) {
                 const message = document.getElementById('showAllToggle').checked ? 
@@ -149,12 +197,12 @@
                 <table class="expense-table">
                     <thead>
                         <tr>
-                            <th>Name</th>
-                            <th>Category</th>
+                            <th class="sortable-th" onclick="setSortColumn('name')">Name ${getSortIcon('name')}</th>
+                            <th class="sortable-th" onclick="setSortColumn('category')">Category ${getSortIcon('category')}</th>
                             ${hasTags ? '<th class="tags-column">Tags</th>' : ''}
-                            <th>Amount</th>
+                            <th class="sortable-th" onclick="setSortColumn('amount')">Amount ${getSortIcon('amount')}</th>
                             ${hasOtherCurrencies ? `<th class="tags-column">In ${defaultCurrency}</th>` : ''}
-                            <th class="date-header">Date</th>
+                            <th class="sortable-th date-header" onclick="setSortColumn('date')">Date ${getSortIcon('date')}</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -186,10 +234,9 @@
             const showAll = document.getElementById('showAllToggle').checked;
             document.querySelector('.month-navigation').style.display = showAll ? 'none' : 'flex';
 
-            expensesForTable = showAll
-                ? allExpenses.slice().sort((a, b) => new Date(b.date) - new Date(a.date))
-                : getMonthExpenses(allExpenses);
-            
+            expensesForTable = showAll ? allExpenses.slice() : getMonthExpenses(allExpenses);
+            expensesForTable = sortExpenses(expensesForTable);
+
             const tableContainer = document.getElementById('tableContainer');
             tableContainer.innerHTML = createTable(expensesForTable);
         }
@@ -522,6 +569,7 @@
         });
         
         window.editExpenseByIndex = editExpenseByIndex;
+        window.setSortColumn = setSortColumn;
     </script>
 </body>
 </html>

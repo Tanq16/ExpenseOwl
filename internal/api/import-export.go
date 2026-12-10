@@ -89,7 +89,7 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 		colMap[strings.ToLower(strings.TrimSpace(col))] = i
 	}
 	// Check for mandatory columns
-	requiredCols := []string{"name", "category", "amount", "date"}
+	requiredCols := []string{"name", "amount", "date"}
 	for _, col := range requiredCols {
 		if _, ok := colMap[col]; !ok {
 			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: fmt.Sprintf("Missing required column: %s", col)})
@@ -98,8 +98,13 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	// Get optional column indices
 	idIdx, idExists := colMap["id"]
+	categoryIdx, categoryExists := colMap["category"]
 	tagsIdx, tagsExists := colMap["tags"]
 	currencyIdx, currencyExists := colMap["currency"]
+	defaultCategory := strings.TrimSpace(r.FormValue("defaultCategory"))
+	if defaultCategory == "" {
+		defaultCategory = "Miscellaneous"
+	}
 
 	currentCategories, err := h.storage.GetCategories()
 	if err != nil {
@@ -161,7 +166,12 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 			skippedCount++
 			continue
 		}
-		category := strings.TrimSpace(record[colMap["category"]])
+		category := defaultCategory
+		if categoryExists {
+			if trimmed := strings.TrimSpace(record[categoryIdx]); trimmed != "" {
+				category = trimmed
+			}
+		}
 		if _, ok := categorySet[strings.ToLower(category)]; !ok {
 			newCategories = append(newCategories, category)
 			categorySet[strings.ToLower(category)] = true // Add to set to handle duplicates in the same file

@@ -84,14 +84,15 @@ type SystemConfig struct {
 
 // expense struct
 type Expense struct {
-	ID          string    `json:"id"`
-	RecurringID string    `json:"recurringID"`
-	Name        string    `json:"name"`
-	Tags        []string  `json:"tags"`
-	Category    string    `json:"category"`
-	Amount      float64   `json:"amount"`
-	Currency    string    `json:"currency"`
-	Date        time.Time `json:"date"`
+	ID           string    `json:"id"`
+	RecurringID  string    `json:"recurringID"`
+	Name         string    `json:"name"`
+	Tags         []string  `json:"tags"`
+	Category     string    `json:"category"`
+	Amount       float64   `json:"amount"`
+	Currency     string    `json:"currency"`
+	ExchangeRate float64   `json:"exchangeRate,omitempty"`
+	Date         time.Time `json:"date"`
 }
 
 // Rates struct

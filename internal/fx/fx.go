@@ -92,17 +92,19 @@ func (c *LRUCache) Put(key CacheKey, rates map[string]float64) {
 /* ------------------------------------------------------------------------- */
 
 var (
-	httpClient  = &http.Client{Timeout: 5 * time.Second}
-	cache       = NewLRUCache(20) // ≤20 day-snapshots in RAM
-	isoLayout   = "2006-01-02"
-	urlTemplate = "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@%s/v1/currencies/%s.json"
+	httpClient   = &http.Client{Timeout: 5 * time.Second}
+	cache        = NewLRUCache(20) // <=20 day-snapshots in RAM
+	isoLayout    = "2006-01-02"
+	urlTemplates = []string{
+		"https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@%s/v1/currencies/%s.json",
+		"https://%s.currency-api.pages.dev/v1/currencies/%s.json",
+	}
 )
 
 /* ------------------------ low-level fetch -------------------------------- */
 
-// pull one JSON blob (all FX pairs) for `base` on `day`
-func fetchFromWeb(base string, day time.Time) (map[string]float64, error) {
-	url := fmt.Sprintf(urlTemplate, day.Format(isoLayout), base)
+// pull one JSON blob (all FX pairs) for `base` on `day` (or "latest")
+func fetchURL(url, base string) (map[string]float64, error) {
 	resp, err := httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("fx: http get: %w", err)
@@ -113,25 +115,42 @@ func fetchFromWeb(base string, day time.Time) (map[string]float64, error) {
 		return nil, fmt.Errorf("fx: http %s", resp.Status)
 	}
 
-	// 1) unmarshal to RawMessage so we can pluck out the nested map
 	var tmp map[string]json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&tmp); err != nil {
 		return nil, fmt.Errorf("fx: json decode: %w", err)
 	}
 
-	// 2) sanity-check that the payload really contains the base key
 	raw, ok := tmp[base]
 	if !ok {
 		return nil, fmt.Errorf("fx: key %q not found in payload", base)
 	}
 
-	// 3) finally unmarshal that nested object into the map we need
 	rates := make(map[string]float64)
 	if err := json.Unmarshal(raw, &rates); err != nil {
 		return nil, fmt.Errorf("fx: nested decode: %w", err)
 	}
 
 	return rates, nil
+}
+
+func fetchFromWeb(base string, day time.Time) (map[string]float64, error) {
+	dateTags := []string{day.Format(isoLayout)}
+	if !day.Before(time.Now().UTC().Truncate(24 * time.Hour)) {
+		dateTags = append(dateTags, "latest")
+	}
+
+	var lastErr error
+	for _, dateTag := range dateTags {
+		for _, tmpl := range urlTemplates {
+			url := fmt.Sprintf(tmpl, dateTag, base)
+			rates, err := fetchURL(url, base)
+			if err == nil {
+				return rates, nil
+			}
+			lastErr = err
+		}
+	}
+	return nil, lastErr
 }
 
 /* ------------------------------------------------------------------------- */

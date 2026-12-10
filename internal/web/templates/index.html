@@ -89,8 +89,13 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="currency">Currency</label>
+                        <label for="expenseCurrency">Currency</label>
                         <select id="expenseCurrency"></select>
+                    </div>
+
+                    <div class="form-group" id="exchangeRateGroup" style="display: none;">
+                        <label for="exchangeRate">Exchange Rate (optional)</label>
+                        <input type="number" id="exchangeRate" step="any" min="0" placeholder="Auto">
                     </div>
                     
                     <div class="form-group">
@@ -153,8 +158,7 @@
         let categoryColors = {};
         let allTags = new Set();
         let selectedTags = new Set();
-        let currencyCatalog = [];
-        let rates = []; //Map of rates
+        let rates = {};
 
         function assignCategoryColors(categories) {
             categories.forEach((category, index) => {
@@ -337,7 +341,7 @@
                         </span>
                     </div>
                     ${Object.entries(sumsExpenses).map(([currency, {original, converted}]) => {
-                        const percentage = activeTotalExpenses ? (converted / activeTotalExpenses * 100) : 0;
+                        const percentage = activeTotalExpenses ? (Math.abs(converted) / activeTotalExpenses * 100) : 0;
                         return `
                         <div style="display: flex; justify-content: space-between; align-items: center;
                                     font-size: 0.8rem; padding-left: 1rem;">
@@ -368,14 +372,27 @@
             updateChartAndLegend();
         }
 
+        function toggleExchangeRateField() {
+            const selected = document.getElementById('expenseCurrency').value;
+            const group = document.getElementById('exchangeRateGroup');
+            const input = document.getElementById('exchangeRate');
+            if (selected && selected.toUpperCase() !== defaultCurrency.toUpperCase()) {
+                group.style.display = '';
+            } else {
+                group.style.display = 'none';
+                input.value = '';
+            }
+        }
+
         async function loadCurrencies(){
             const map = await fetch("/currency/catalog").then(r=>r.json());
-            const opts = Object.keys(map).map(code => 
+            const opts = Object.keys(map).sort().map(code => 
                 `<option value="${code}" ${code.toUpperCase() === defaultCurrency.toUpperCase() ? "selected" : ""}>
                     ${code} (${map[code]})
                 </option>`
             ).join('');
             document.getElementById("expenseCurrency").innerHTML = opts;
+            toggleExchangeRateField();
         }
 
         async function initialize() {
@@ -387,7 +404,6 @@
                 categorySelect.innerHTML = config.categories.map(cat => 
                     `<option value="${cat}">${cat}</option>`
                 ).join('');
-                currencyCatalog = await fetch("worldCurrencies.json").then(r => r.json());
                 defaultCurrency = config.defaultCurrency;
                 startDate = config.startDate;               
 
@@ -401,29 +417,28 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(extractRateParams(allExpenses, defaultCurrency))
                 });
-                if (!ratesResponse.ok) throw new Error('Failed to fetch rates data');
-                const ratesData = await ratesResponse.json();
-                rates = (ratesData && typeof ratesData === 'object') ? ratesData : {};
+                if (ratesResponse.ok) {
+                    const ratesData = await ratesResponse.json();
+                    rates = (ratesData && typeof ratesData === 'object') ? ratesData : {};
+                } else {
+                    rates = {};
+                }
 
                 allTags.clear();
                 allExpenses.forEach(exp => {
                     if (exp.tags) {
                         exp.tags.forEach(tag => allTags.add(tag));
                     }
-                    // Defaulting to default currency if empty in case import went wrong
-                    if (exp.currency == "") {
-                        exp.currency = defaultCurrency
+                    if (!exp.currency) {
+                        exp.currency = defaultCurrency;
                     }
-                    const rate = exp.currency !== defaultCurrency ?
-                        rates?.[exp.date.slice(0, 10)]?.[exp.currency]?.[defaultCurrency] ?? 0 : 1;
-                    // Creating a custom variable for UI purpose (pieChart, legends, etc)
-                    exp.convertedAmount = exp.amount * rate;                
+                    const rate = resolveExchangeRate(exp, rates, defaultCurrency);
+                    exp.convertedAmount = exp.amount * rate;
                 });
                 
                 const uniqueCategories = [...new Set(allExpenses.map(exp => exp.category))];                
                 
                 assignCategoryColors(uniqueCategories);
-                loadCurrenciesBehavior(currencyCatalog);
                 loadCurrencies();
                 updateMonthDisplay();
                 updateChartAndLegend();
@@ -569,12 +584,14 @@
                 amount *= -1;
             }
             let date = getISODateWithLocalTime(document.getElementById('date').value);
-            let currency = document.getElementById('expenseCurrency').value
+            let currency = document.getElementById('expenseCurrency').value;
+            const rateInput = parseFloat(document.getElementById('exchangeRate').value);
             const formData = {
                 name: document.getElementById('name').value,
                 category: document.getElementById('category').value,
                 amount: amount,
                 currency: currency,
+                exchangeRate: (currency !== defaultCurrency && !isNaN(rateInput) && rateInput > 0) ? rateInput : 0,
                 date: date,
                 tags: Array.from(selectedTags)
             };
@@ -614,6 +631,7 @@
                 messageDiv.className = 'form-message error';
             }
         });
+        document.getElementById('expenseCurrency').addEventListener('change', toggleExchangeRateField);
         document.addEventListener('DOMContentLoaded', initialize);
 
         document.getElementById('name').addEventListener('click', (e) => {

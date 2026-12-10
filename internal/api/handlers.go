@@ -383,28 +383,34 @@ func (h *Handler) DeleteRecurringExpense(w http.ResponseWriter, r *http.Request)
 // FX Rates Handlers
 // ------------------------------------------------------------
 
-// GET /fx/rate?from=eur&to=usd&date=2025-07-08  →  {"rate":0.9213}
+// GET /fx/rate?from=eur&to=usd&date=2025-07-08  ->  {"rate":0.9213}
 func (h *Handler) GetRate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, ErrorResponse{Error: "Method not allowed"})
+		return
+	}
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
 	date := r.URL.Query().Get("date") // optional
-	log.Println("from %n to %n date %n", from, to, date)
 	var day time.Time
 	if date != "" {
 		var err error
-		day, err = time.Parse(time.RFC3339Nano, date)
+		day, err = fx.FormatToTime(date)
 		if err != nil {
-			http.Error(w, "bad date format", http.StatusBadRequest)
-			return
+			day, err = time.Parse(time.RFC3339Nano, date)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "bad date format"})
+				return
+			}
 		}
 	}
 
-	rate, err := fx.Rate(from, to, day) // day==zero → today
-	if err != nil {                     // e.g. unknown code
-		http.Error(w, err.Error(), http.StatusBadGateway)
+	rate, err := fx.Rate(from, to, day) // day==zero -> today
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: err.Error()})
 		return
 	}
-	json.NewEncoder(w).Encode(struct {
+	writeJSON(w, http.StatusOK, struct {
 		Rate float64 `json:"rate"`
 	}{rate})
 }

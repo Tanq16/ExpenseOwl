@@ -4,30 +4,16 @@ const colorPalette = [
     '#FB5607', '#38B000', '#9B5DE5', '#F15BB5'
 ];
 
-const currencyBehaviors = Object.create(null);
-
-function loadCurrenciesBehavior(currencyCatalog) {
-    currencyCatalog.forEach(obj => {
-    currencyBehaviors[obj.code.toUpperCase()] = {
-      symbol:       obj.symbol,
-      decimals:     obj.decimals,
-      commaDecimal: obj.commaDecimal,
-      postFixCurrency: obj.postFixCurrency
-    };
-  });
-}
-
 function formatCurrency(amount, currency = defaultCurrency) {
-    const behavior = currencyBehaviors[currency.toUpperCase()] || { symbol: '$', commaDecimal: false, decimals: 2 };
-    const isNegative = amount < 0;
-    const absAmount = Math.abs(amount);
-    const options = {
-        minimumFractionDigits: behavior.decimals,
-        maximumFractionDigits: behavior.decimals
-    };
-    let formattedAmount = new Intl.NumberFormat(behavior.commaDecimal ? 'de-DE' : 'en-US', options).format(absAmount);
-    let result = behavior.postFixCurrency ? `${formattedAmount} ${behavior.symbol}` : `${behavior.symbol}${formattedAmount}`;
-    return isNegative ? `-${result}` : result;
+    const code = (currency || defaultCurrency || 'USD').toUpperCase();
+    try {
+        return new Intl.NumberFormat(navigator.language || 'en-US', {
+            style: 'currency',
+            currency: code
+        }).format(amount);
+    } catch (e) {
+        return `${code} ${Number(amount).toFixed(2)}`;
+    }
 }
 
 function getUserTimeZone() {
@@ -126,34 +112,33 @@ function escapeHTML(str) {
     );
 }
 
-// function getDateWithoutTime(dateObject) {
-//   // Get the year, month, and day from the original Date object
-//   const year = dateObject.getFullYear();
-//   const month = dateObject.getMonth(); // Month is 0-indexed
-//   const day = dateObject.getDate();
+function resolveExchangeRate(exp, rates, baseCurrency = defaultCurrency) {
+    const expCurrency = (exp.currency || baseCurrency || 'USD').toUpperCase();
+    const target = (baseCurrency || 'USD').toUpperCase();
+    if (expCurrency === target) return 1;
+    if (exp.exchangeRate && Number(exp.exchangeRate) > 0) return Number(exp.exchangeRate);
+    const day = new Date(exp.date).toISOString().slice(0, 10);
+    const fetched = rates?.[day]?.[expCurrency]?.[target];
+    if (fetched && Number(fetched) > 0) return Number(fetched);
+    return 1;
+}
 
-//   // Create a new Date object with only the year, month, and day
-//   // Hours, minutes, seconds, and milliseconds will default to 0
-//   return new Date(year, month, day);
-// }
-
-function formatToConvertedAmount(amount, rate, currency = defaultCurrency) {    
+function formatToConvertedAmount(amount, rate, currency = defaultCurrency) {
     return rate == 0 ? "" : formatCurrency(amount * rate, currency);
 }
 
 function extractRateParams(expenses, defaultQuote) {
-  const ratesParams = Object.create(null);         
+  const ratesParams = Object.create(null);
   defaultQuote = defaultQuote.toUpperCase();
 
   for (const exp of expenses) {
-    // it is better to convert to a date object before in case the string was not in a good format
-    const day  =  new Date(exp.date).toISOString().slice(0, 10);
-    //const day  =  exp.date.slice(0, 10);
+    if (exp.exchangeRate && Number(exp.exchangeRate) > 0) continue;
+    const day = new Date(exp.date).toISOString().slice(0, 10);
     const base = (exp.currency || "").toUpperCase();
-    if (!base || base == defaultQuote) continue;                     // skip if unknown base
+    if (!base || base === defaultQuote) continue;
 
     if (!ratesParams[day]) ratesParams[day] = Object.create(null);
-    ratesParams[day][base] = [defaultQuote];                      // {day:{base:quote}}
+    ratesParams[day][base] = [defaultQuote];
   }
   return ratesParams;
 }

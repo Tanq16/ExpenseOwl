@@ -80,12 +80,16 @@ func InitializeJsonStore(baseConfig SystemConfig) (*jsonStore, error) {
 		log.Println("Found existing config storage config")
 	}
 
-	return &jsonStore{
+	store := &jsonStore{
 		configPath: configPath,
 		filePath:   filePath,
 		ratesPath:  ratesPath,
-		defaults:   map[string]string{},
-	}, nil
+		defaults:   map[string]string{"defaultCurrency": "USD"},
+	}
+	if cfg, err := store.readConfigFile(configPath); err == nil && cfg.DefaultCurrency != "" {
+		store.defaults["defaultCurrency"] = cfg.DefaultCurrency
+	}
+	return store, nil
 }
 
 // primitive methods
@@ -416,7 +420,7 @@ func (s *jsonStore) AddExpense(expense Expense) error {
 	if expense.Date.IsZero() {
 		expense.Date = time.Now()
 	}
-	if expense.Currency != s.defaults["defaultCurrency"] {
+	if expense.Currency != s.defaults["defaultCurrency"] && expense.ExchangeRate <= 0 {
 		go s.fetchRateForExpense(expense)
 	}
 	data.Expenses = append(data.Expenses, expense)
@@ -506,6 +510,9 @@ func (s *jsonStore) UpdateExpense(id string, expense Expense) error {
 			data.Expenses[i].ID = id
 			if data.Expenses[i].Currency == "" {
 				data.Expenses[i].Currency = s.defaults["defaultCurrency"]
+			}
+			if data.Expenses[i].Currency != s.defaults["defaultCurrency"] && data.Expenses[i].ExchangeRate <= 0 {
+				go s.fetchRateForExpense(data.Expenses[i])
 			}
 			found = true
 			break

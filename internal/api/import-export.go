@@ -347,6 +347,7 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 func parseDate(dateStr string) (time.Time, error) {
 	dateFormats := []string{
 		time.RFC3339,
+		"02.01.2006",
 		"2006-01-02T15:04:05Z07:00",
 		"2006-01-02 15:04:05",
 		"2006-01-02",

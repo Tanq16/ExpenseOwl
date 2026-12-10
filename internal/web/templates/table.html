@@ -77,6 +77,16 @@
                 </div>
                 
                 <div class="form-group">
+                    <label for="expenseCurrency">Currency</label>
+                    <select id="expenseCurrency"></select>
+                </div>
+
+                <div class="form-group" id="exchangeRateGroup" style="display: none;">
+                    <label for="exchangeRate">Exchange Rate (optional)</label>
+                    <input type="number" id="exchangeRate" step="any" min="0" placeholder="Auto">
+                </div>
+
+                <div class="form-group">
                     <label for="date">Date</label>
                     <input type="date" id="date" required>
                     <script>
@@ -116,14 +126,63 @@
 
     <script src="/functions.js"></script>
     <script>
-        let currentCurrency = 'usd';
+        let defaultCurrency = 'USD';
         let currentDate = new Date();
         let allExpenses = [];
         let expensesForTable = [];
         let startDate = 1;
         let allTags = new Set();
         let selectedTags = new Set();
+        let rates = {};
+        let sortColumn = 'date';
+        let sortDirection = 'desc';
 
+        function getSortIcon(col) {
+            if (sortColumn !== col) {
+                return `<i class="fa-solid fa-sort sort-icon"></i>`;
+            }
+            const icon = sortDirection === 'asc' ? 'fa-sort-up' : 'fa-sort-down';
+            return `<i class="fa-solid ${icon} sort-icon active"></i>`;
+        }
+
+        function sortExpenses(expenses) {
+            return expenses.slice().sort((a, b) => {
+                let valA, valB;
+                switch (sortColumn) {
+                    case 'name':
+                        valA = a.name.toLowerCase();
+                        valB = b.name.toLowerCase();
+                        break;
+                    case 'category':
+                        valA = a.category.toLowerCase();
+                        valB = b.category.toLowerCase();
+                        break;
+                    case 'amount':
+                        valA = a.amount;
+                        valB = b.amount;
+                        break;
+                    case 'date':
+                    default:
+                        valA = new Date(a.date);
+                        valB = new Date(b.date);
+                        break;
+                }
+                if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
+                if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+        }
+
+        function setSortColumn(col) {
+            if (sortColumn === col) {
+                sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+            } else {
+                sortColumn = col;
+                sortDirection = col === 'date' ? 'desc' : 'asc';
+            }
+            expensesForTable = sortExpenses(expensesForTable);
+            document.getElementById('tableContainer').innerHTML = createTable(expensesForTable);
+        }
         function createTable(expenses) {
             if (!expenses || expenses.length === 0) {
                 const message = document.getElementById('showAllToggle').checked ? 
@@ -132,15 +191,18 @@
                 return `<div class="no-data">${message}</div>`;
             }
             const hasTags = expenses.some(exp => exp.tags && exp.tags.length > 0);
+            const hasOtherCurrencies = expenses.some(exp => exp.currency != defaultCurrency);
+            
             return `
                 <table class="expense-table">
                     <thead>
                         <tr>
-                            <th>Name</th>
-                            <th>Category</th>
+                            <th class="sortable-th" onclick="setSortColumn('name')">Name ${getSortIcon('name')}</th>
+                            <th class="sortable-th" onclick="setSortColumn('category')">Category ${getSortIcon('category')}</th>
                             ${hasTags ? '<th class="tags-column">Tags</th>' : ''}
-                            <th>Amount</th>
-                            <th class="date-header">Date</th>
+                            <th class="sortable-th" onclick="setSortColumn('amount')">Amount ${getSortIcon('amount')}</th>
+                            ${hasOtherCurrencies ? `<th class="tags-column">In ${defaultCurrency}</th>` : ''}
+                            <th class="sortable-th date-header" onclick="setSortColumn('date')">Date ${getSortIcon('date')}</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -150,7 +212,8 @@
                                 <td>${escapeHTML(expense.name)}</td>
                                 <td>${escapeHTML(expense.category)}</td>
                                 ${hasTags ? `<td class="tags-column">${(expense.tags || []).map(escapeHTML).join(', ')}</td>` : ''}
-                                <td class="amount">${formatCurrency(expense.amount)}</td>
+                                <td class="amount">${formatCurrency(expense.amount, expense.currency)}</td>
+                                ${hasOtherCurrencies ? `<td class="amount">${expense.currency != defaultCurrency ? formatToConvertedAmount(expense.amount, resolveExchangeRate(expense, rates, defaultCurrency)) : ''}</td>` : ''}
                                 <td class="date-column">${formatDateFromUTC(expense.date)}</td>
                                 <td>
                                     <button class="edit-button" onclick="editExpenseByIndex(${index})">
@@ -171,10 +234,9 @@
             const showAll = document.getElementById('showAllToggle').checked;
             document.querySelector('.month-navigation').style.display = showAll ? 'none' : 'flex';
 
-            expensesForTable = showAll
-                ? allExpenses.slice().sort((a, b) => new Date(b.date) - new Date(a.date))
-                : getMonthExpenses(allExpenses);
-            
+            expensesForTable = showAll ? allExpenses.slice() : getMonthExpenses(allExpenses);
+            expensesForTable = sortExpenses(expensesForTable);
+
             const tableContainer = document.getElementById('tableContainer');
             tableContainer.innerHTML = createTable(expensesForTable);
         }
@@ -182,7 +244,7 @@
         function editExpenseByIndex(index) {
             const expense = expensesForTable[index];
             if (expense) {
-                editExpense(expense.id, expense.name, expense.category, expense.amount, (expense.tags || []), expense.date);
+                editExpense(expense.id, expense.name, expense.category, expense.amount, (expense.tags || []), expense.currency, expense.date, expense.exchangeRate);
             }
         }
 
@@ -207,11 +269,14 @@
             });
         }
 
-        function editExpense(id, name, category, amount, tags, date) {
+        function editExpense(id, name, category, amount, tags, currency, date, exchangeRate) {
             const isGain = amount > 0;
             document.getElementById('name').value = name;
             document.getElementById('category').value = category;
             document.getElementById('amount').value = Math.abs(amount);
+            document.getElementById('expenseCurrency').value = currency;
+            toggleExchangeRateField();
+            document.getElementById('exchangeRate').value = (exchangeRate && exchangeRate > 0) ? exchangeRate : '';
             document.getElementById('reportGain').checked = isGain;
             renderSelectedTags(tags);
             
@@ -302,6 +367,29 @@
             });
         }
 
+        function toggleExchangeRateField() {
+            const selected = document.getElementById('expenseCurrency').value;
+            const group = document.getElementById('exchangeRateGroup');
+            const input = document.getElementById('exchangeRate');
+            if (selected && selected.toUpperCase() !== defaultCurrency.toUpperCase()) {
+                group.style.display = '';
+            } else {
+                group.style.display = 'none';
+                input.value = '';
+            }
+        }
+
+        async function loadCurrencies(){
+            const map = await fetch("/currency/catalog").then(r=>r.json());
+            const opts = Object.keys(map).sort().map(code => 
+                `<option value="${code}" ${code.toUpperCase() === defaultCurrency.toUpperCase() ? "selected" : ""}>
+                    ${code} (${map[code]})
+                </option>`
+            ).join('');
+            document.getElementById("expenseCurrency").innerHTML = opts;
+            toggleExchangeRateField();
+        }
+
         async function initialize() {
             try {
                 const configResponse = await fetch('/config');
@@ -311,21 +399,37 @@
                 categorySelect.innerHTML = config.categories.map(cat => 
                     `<option value="${cat}">${cat}</option>`
                 ).join('');
-                currentCurrency = config.currency;
+                defaultCurrency = config.defaultCurrency;
                 startDate = config.startDate;
                 
                 const response = await fetch('/expenses');
-                if (!response.ok) throw new Error('Failed to fetch data');
+                if (!response.ok) throw new Error('Failed to fetch expenses data');
                 const data = await response.json();
                 allExpenses = Array.isArray(data) ? data : (data && Array.isArray(data.expenses) ? data.expenses : []);
-                
+
+                const ratesResponse = await fetch('/fx/rates', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(extractRateParams(allExpenses, defaultCurrency))
+                });
+                if (ratesResponse.ok) {
+                    const ratesData = await ratesResponse.json();
+                    rates = (ratesData && typeof ratesData === 'object') ? ratesData : {};
+                } else {
+                    rates = {};
+                }
+
                 allTags.clear();
                 allExpenses.forEach(exp => {
                     if (exp.tags) {
                         exp.tags.forEach(tag => allTags.add(tag));
                     }
+                    if (!exp.currency) {
+                        exp.currency = defaultCurrency;
+                    }
                 });
 
+                loadCurrencies();
                 updateMonthDisplay();
                 updateTable();
                 setupTagInput();
@@ -404,10 +508,14 @@
                 amount *= -1;
             }
 
+            const currency = document.getElementById('expenseCurrency').value;
+            const rateInput = parseFloat(document.getElementById('exchangeRate').value);
             const formData = {
                 name: document.getElementById('name').value,
                 category: document.getElementById('category').value,
                 amount: amount,
+                currency: currency,
+                exchangeRate: (currency !== defaultCurrency && !isNaN(rateInput) && rateInput > 0) ? rateInput : 0,
                 date: getISODateWithLocalTime(document.getElementById('date').value),
                 tags: Array.from(selectedTags)
             };
@@ -441,6 +549,8 @@
                 setTimeout(() => {
                     messageDiv.textContent = '';
                     messageDiv.className = 'form-message';
+                    // avoid a refresh to show converted amounts if already processed
+                    initialize();
                 }, 3000);
             } catch (error) {
                 console.error('Error saving expense:', error);
@@ -449,6 +559,7 @@
                 messageDiv.className = 'form-message error';
             }
         });
+        document.getElementById('expenseCurrency').addEventListener('change', toggleExchangeRateField);
         document.addEventListener('DOMContentLoaded', initialize);
 
         document.getElementById('name').addEventListener('click', (e) => {
@@ -458,6 +569,7 @@
         });
         
         window.editExpenseByIndex = editExpenseByIndex;
+        window.setSortColumn = setSortColumn;
     </script>
 </body>
 </html>

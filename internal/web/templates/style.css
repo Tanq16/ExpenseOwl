@@ -275,6 +275,27 @@ header {
     font-weight: 600;
 }
 
+.sortable-th {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.sortable-th:hover {
+    opacity: 0.75;
+}
+
+.sort-icon {
+    margin-left: 0.3rem;
+    font-size: 0.7em;
+    opacity: 0.35;
+}
+
+.sort-icon.active {
+    opacity: 1;
+    color: var(--accent);
+}
+
 .expense-table tr:last-child td {
     border-bottom: none;
 }
@@ -805,6 +826,20 @@ header {
     background-color: var(--bg-primary);
     color: var(--text-primary);
     font-size: 1rem;
+    line-height: 1.25;
+    box-sizing: border-box;
+}
+
+.form-group select,
+.currency-selector select,
+.theme-selector select {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 2.35rem;
+    padding-right: 1.75rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888' d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.6rem center;
 }
 
 .form-group input:focus,
@@ -873,3 +908,28 @@ header {
 .table-controls label:hover {
     background-color: var(--accent);
 }
+
+/* clickable amount */
+.amount.toggle {
+  cursor: pointer;
+  position: relative;
+  transition: color .15s ease;
+  user-select: none;
+}
+
+/* hover outline */
+.amount.toggle:hover::after {
+  content: "";
+  position: absolute;
+  inset: -2px;                     /* 2‑px surround */
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  pointer-events: none;            /* ignore clicks */
+  box-shadow: 0 0 4px rgba(0,0,0,.07);
+}
+
+/* click flash */
+.amount.toggle:active {
+  color: var(--accent, #20a0ff);
+}
+

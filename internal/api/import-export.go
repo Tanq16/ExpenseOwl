@@ -155,7 +155,7 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 			localCurrency = strings.ToUpper(strings.TrimSpace(currency))
 		}
 
-		amount, err := strconv.ParseFloat(record[colMap["amount"]], 64)
+		amount, err := parseAmount(record[colMap["amount"]])
 		if err != nil {
 			log.Printf("Warning: Skipping row %d due to invalid amount: %s\n", i+2, record[colMap["amount"]])
 			skippedCount++
@@ -295,7 +295,7 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 			skippedCount++
 			continue
 		}
-		amount, err := strconv.ParseFloat(record[colMap["amount"]], 64)
+		amount, err := parseAmount(record[colMap["amount"]])
 		if err != nil {
 			log.Printf("Warning: Skipping row %d due to invalid amount: %s\n", i+2, record[colMap["amount"]])
 			skippedCount++
@@ -379,6 +379,27 @@ func newCSVReader(r io.Reader, delimiter string) (*csv.Reader, error) {
 		}
 	}
 	return reader, nil
+}
+
+func parseAmount(raw string) (float64, error) {
+	s := strings.TrimSpace(raw)
+	lastComma := strings.LastIndex(s, ",")
+	lastDot := strings.LastIndex(s, ".")
+	if lastComma != -1 && lastDot != -1 {
+		if lastComma > lastDot {
+			s = strings.ReplaceAll(s, ".", "")
+			s = strings.ReplaceAll(s, ",", ".")
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	} else if lastComma != -1 {
+		if strings.Count(s, ",") == 1 {
+			s = strings.ReplaceAll(s, ",", ".")
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	}
+	return strconv.ParseFloat(s, 64)
 }
 
 func parseDate(dateStr string) (time.Time, error) {

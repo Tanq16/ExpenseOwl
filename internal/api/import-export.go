@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -72,7 +74,11 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	reader := csv.NewReader(file)
+	reader, err := newCSVReader(file, r.FormValue("delimiter"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
+		return
+	}
 	records, err := reader.ReadAll()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
@@ -89,7 +95,7 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 		colMap[strings.ToLower(strings.TrimSpace(col))] = i
 	}
 	// Check for mandatory columns
-	requiredCols := []string{"name", "category", "amount", "date"}
+	requiredCols := []string{"name", "amount", "date"}
 	for _, col := range requiredCols {
 		if _, ok := colMap[col]; !ok {
 			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: fmt.Sprintf("Missing required column: %s", col)})
@@ -98,8 +104,13 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	// Get optional column indices
 	idIdx, idExists := colMap["id"]
+	categoryIdx, categoryExists := colMap["category"]
 	tagsIdx, tagsExists := colMap["tags"]
 	currencyIdx, currencyExists := colMap["currency"]
+	defaultCategory := strings.TrimSpace(r.FormValue("defaultCategory"))
+	if defaultCategory == "" {
+		defaultCategory = "Miscellaneous"
+	}
 
 	currentCategories, err := h.storage.GetCategories()
 	if err != nil {
@@ -149,7 +160,7 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 			localCurrency = strings.ToUpper(strings.TrimSpace(currency))
 		}
 
-		amount, err := strconv.ParseFloat(record[colMap["amount"]], 64)
+		amount, err := parseAmount(record[colMap["amount"]])
 		if err != nil {
 			log.Printf("Warning: Skipping row %d due to invalid amount: %s\n", i+2, record[colMap["amount"]])
 			skippedCount++
@@ -161,7 +172,12 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 			skippedCount++
 			continue
 		}
-		category := strings.TrimSpace(record[colMap["category"]])
+		category := defaultCategory
+		if categoryExists {
+			if trimmed := strings.TrimSpace(record[categoryIdx]); trimmed != "" {
+				category = trimmed
+			}
+		}
 		if _, ok := categorySet[strings.ToLower(category)]; !ok {
 			newCategories = append(newCategories, category)
 			categorySet[strings.ToLower(category)] = true // Add to set to handle duplicates in the same file
@@ -243,7 +259,11 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	reader := csv.NewReader(file)
+	reader, err := newCSVReader(file, r.FormValue("delimiter"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
+		return
+	}
 	records, err := reader.ReadAll()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
@@ -285,7 +305,7 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 			skippedCount++
 			continue
 		}
-		amount, err := strconv.ParseFloat(record[colMap["amount"]], 64)
+		amount, err := parseAmount(record[colMap["amount"]])
 		if err != nil {
 			log.Printf("Warning: Skipping row %d due to invalid amount: %s\n", i+2, record[colMap["amount"]])
 			skippedCount++
@@ -342,6 +362,54 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 		"new_categories":  newCategories,
 	})
 	log.Printf("HTTP: Imported %d expenses from CSV file. Skipped %d records.", importedCount, skippedCount)
+}
+
+func newCSVReader(r io.Reader, delimiter string) (*csv.Reader, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	reader := csv.NewReader(bytes.NewReader(data))
+	switch delimiter {
+	case ";":
+		reader.Comma = ';'
+	case "\t", "tab":
+		reader.Comma = '\t'
+	case ",":
+		reader.Comma = ','
+	default:
+		firstLine := string(bytes.SplitN(data, []byte("\n"), 2)[0])
+		commaCount := strings.Count(firstLine, ",")
+		semiCount := strings.Count(firstLine, ";")
+		tabCount := strings.Count(firstLine, "\t")
+		if semiCount > commaCount && semiCount >= tabCount {
+			reader.Comma = ';'
+		} else if tabCount > commaCount && tabCount > semiCount {
+			reader.Comma = '\t'
+		}
+	}
+	return reader, nil
+}
+
+func parseAmount(raw string) (float64, error) {
+	s := strings.TrimSpace(raw)
+	lastComma := strings.LastIndex(s, ",")
+	lastDot := strings.LastIndex(s, ".")
+	if lastComma != -1 && lastDot != -1 {
+		if lastComma > lastDot {
+			s = strings.ReplaceAll(s, ".", "")
+			s = strings.ReplaceAll(s, ",", ".")
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	} else if lastComma != -1 {
+		if strings.Count(s, ",") == 1 {
+			s = strings.ReplaceAll(s, ",", ".")
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	}
+	return strconv.ParseFloat(s, 64)
 }
 
 func parseDate(dateStr string) (time.Time, error) {

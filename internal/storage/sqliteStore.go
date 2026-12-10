@@ -7,11 +7,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tanq16/expenseowl/internal/fx"
 	_ "modernc.org/sqlite"
 )
 
@@ -31,6 +31,7 @@ const (
 		category VARCHAR(255) NOT NULL,
 		amount REAL NOT NULL,
 		currency VARCHAR(3) NOT NULL,
+		exchange_rate REAL NOT NULL DEFAULT 0,
 		date DATETIME NOT NULL,
 		tags TEXT
 	);`
@@ -54,6 +55,15 @@ const (
 		categories TEXT NOT NULL,
 		currency VARCHAR(255) NOT NULL,
 		start_date INTEGER NOT NULL
+	);`
+
+	createFxRatesTableSQLiteSQL = `
+	CREATE TABLE IF NOT EXISTS fx_rates (
+		date TEXT NOT NULL,
+		base TEXT NOT NULL,
+		quote TEXT NOT NULL,
+		rate REAL NOT NULL,
+		PRIMARY KEY (date, base, quote)
 	);`
 )
 
@@ -81,11 +91,15 @@ func InitializeSQLiteStore(baseConfig SystemConfig) (Storage, error) {
 	if err := createSQLiteTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create database tables: %v", err)
 	}
-	return &sqliteStore{db: db, defaults: map[string]string{}}, nil
+	store := &sqliteStore{db: db, defaults: map[string]string{"currency": "USD"}}
+	if cfg, err := store.GetConfig(); err == nil && cfg.DefaultCurrency != "" {
+		store.defaults["currency"] = cfg.DefaultCurrency
+	}
+	return store, nil
 }
 
 func createSQLiteTables(db *sql.DB) error {
-	for _, query := range []string{createExpensesTableSQLiteSQL, createRecurringExpensesTableSQLiteSQL, createConfigTableSQLiteSQL} {
+	for _, query := range []string{createExpensesTableSQLiteSQL, createRecurringExpensesTableSQLiteSQL, createConfigTableSQLiteSQL, createFxRatesTableSQLiteSQL} {
 		if _, err := db.Exec(query); err != nil {
 			return err
 		}
@@ -110,8 +124,8 @@ func (s *sqliteStore) saveConfig(config *Config) error {
 			currency = excluded.currency,
 			start_date = excluded.start_date;
 	`
-	_, err = s.db.Exec(query, string(categoriesJSON), config.Currency, config.StartDate)
-	s.defaults["currency"] = config.Currency
+	_, err = s.db.Exec(query, string(categoriesJSON), config.DefaultCurrency, config.StartDate)
+	s.defaults["currency"] = config.DefaultCurrency
 	s.defaults["start_date"] = fmt.Sprintf("%d", config.StartDate)
 	return err
 }
@@ -146,7 +160,7 @@ func (s *sqliteStore) GetConfig() (*Config, error) {
 	}
 
 	var config Config
-	config.Currency = currency
+	config.DefaultCurrency = currency
 	config.StartDate = startDate
 	if err := json.Unmarshal([]byte(categoriesStr), &config.Categories); err != nil {
 		return nil, fmt.Errorf("failed to parse categories from db: %v", err)
@@ -176,20 +190,24 @@ func (s *sqliteStore) UpdateCategories(categories []string) error {
 	})
 }
 
-func (s *sqliteStore) GetCurrency() (string, error) {
+func (s *sqliteStore) GetCurrencyCatalog() map[string]string {
+	return currencyCatalog
+}
+
+func (s *sqliteStore) GetDefaultCurrency() (string, error) {
 	config, err := s.GetConfig()
 	if err != nil {
 		return "", err
 	}
-	return config.Currency, nil
+	return config.DefaultCurrency, nil
 }
 
-func (s *sqliteStore) UpdateCurrency(currency string) error {
-	if !slices.Contains(SupportedCurrencies, currency) {
+func (s *sqliteStore) UpdateDefaultCurrency(currency string) error {
+	if !IsValidCurrency(currency) {
 		return fmt.Errorf("invalid currency: %s", currency)
 	}
 	return s.updateConfig(func(c *Config) error {
-		c.Currency = currency
+		c.DefaultCurrency = currency
 		return nil
 	})
 }
@@ -217,7 +235,7 @@ func scanSQLiteExpense(scanner interface{ Scan(...any) error }) (Expense, error)
 	var tagsStr sql.NullString
 	var recurringID sql.NullString
 	var dateStr sql.NullString
-	err := scanner.Scan(&expense.ID, &recurringID, &expense.Name, &expense.Category, &expense.Amount, &dateStr, &tagsStr)
+	err := scanner.Scan(&expense.ID, &recurringID, &expense.Name, &expense.Category, &expense.Amount, &expense.Currency, &expense.ExchangeRate, &dateStr, &tagsStr)
 	if err != nil {
 		return Expense{}, err
 	}
@@ -240,7 +258,7 @@ func scanSQLiteExpense(scanner interface{ Scan(...any) error }) (Expense, error)
 }
 
 func (s *sqliteStore) GetAllExpenses() ([]Expense, error) {
-	query := `SELECT id, recurring_id, name, category, amount, date, tags FROM expenses ORDER BY date DESC`
+	query := `SELECT id, recurring_id, name, category, amount, currency, exchange_rate, date, tags FROM expenses ORDER BY date DESC`
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query expenses: %v", err)
@@ -259,7 +277,7 @@ func (s *sqliteStore) GetAllExpenses() ([]Expense, error) {
 }
 
 func (s *sqliteStore) GetExpense(id string) (Expense, error) {
-	query := `SELECT id, recurring_id, name, category, amount, date, tags FROM expenses WHERE id = ?`
+	query := `SELECT id, recurring_id, name, category, amount, currency, exchange_rate, date, tags FROM expenses WHERE id = ?`
 	expense, err := scanSQLiteExpense(s.db.QueryRow(query, id))
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -285,10 +303,13 @@ func (s *sqliteStore) AddExpense(expense Expense) error {
 		return err
 	}
 	query := `
-		INSERT INTO expenses (id, recurring_id, name, category, amount, currency, date, tags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO expenses (id, recurring_id, name, category, amount, currency, exchange_rate, date, tags)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	_, err = s.db.Exec(query, expense.ID, expense.RecurringID, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.Date.Format(time.RFC3339), string(tagsJSON))
+	_, err = s.db.Exec(query, expense.ID, expense.RecurringID, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.ExchangeRate, expense.Date.Format(time.RFC3339), string(tagsJSON))
+	if err == nil && expense.Currency != s.defaults["currency"] && expense.ExchangeRate <= 0 {
+		go s.fetchRateAndStore(expense.Currency, expense.Date)
+	}
 	return err
 }
 
@@ -302,10 +323,10 @@ func (s *sqliteStore) UpdateExpense(id string, expense Expense) error {
 	}
 	query := `
 		UPDATE expenses
-		SET name = ?, category = ?, amount = ?, currency = ?, date = ?, tags = ?, recurring_id = ?
+		SET name = ?, category = ?, amount = ?, currency = ?, exchange_rate = ?, date = ?, tags = ?, recurring_id = ?
 		WHERE id = ?
 	`
-	result, err := s.db.Exec(query, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.Date.Format(time.RFC3339), string(tagsJSON), expense.RecurringID, id)
+	result, err := s.db.Exec(query, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.ExchangeRate, expense.Date.Format(time.RFC3339), string(tagsJSON), expense.RecurringID, id)
 	if err != nil {
 		return fmt.Errorf("failed to update expense: %v", err)
 	}
@@ -346,8 +367,8 @@ func (s *sqliteStore) AddMultipleExpenses(expenses []Expense) error {
 	defer tx.Rollback()
 
 	stmt, err := tx.Prepare(`
-		INSERT INTO expenses (id, recurring_id, name, category, amount, currency, date, tags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO expenses (id, recurring_id, name, category, amount, currency, exchange_rate, date, tags)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare statement: %v", err)
@@ -365,7 +386,7 @@ func (s *sqliteStore) AddMultipleExpenses(expenses []Expense) error {
 			expense.Date = time.Now()
 		}
 		tagsJSON, _ := json.Marshal(expense.Tags)
-		_, err = stmt.Exec(expense.ID, expense.RecurringID, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.Date.Format(time.RFC3339), string(tagsJSON))
+		_, err = stmt.Exec(expense.ID, expense.RecurringID, expense.Name, expense.Category, expense.Amount, expense.Currency, expense.ExchangeRate, expense.Date.Format(time.RFC3339), string(tagsJSON))
 		if err != nil {
 			return fmt.Errorf("failed to insert expense: %v", err)
 		}
@@ -573,4 +594,75 @@ func (s *sqliteStore) RemoveRecurringExpense(id string, removeAll bool) error {
 		return fmt.Errorf("failed to delete expense instances: %v", err)
 	}
 	return tx.Commit()
+}
+
+
+func (s *sqliteStore) GetRate(day time.Time, base, quote string) (float64, error) {
+	dateStr := fx.FormatToString(day)
+	var rate float64
+	err := s.db.QueryRow(`SELECT rate FROM fx_rates WHERE date = ? AND base = ? AND quote = ?`, dateStr, strings.ToUpper(base), strings.ToUpper(quote)).Scan(&rate)
+	if err != nil {
+		return 0, fmt.Errorf("rate %s->%s (%s) missing", base, quote, dateStr)
+	}
+	return rate, nil
+}
+
+func (s *sqliteStore) GetRates(ratesParams map[string]map[string][]string) (Rates, error) {
+	rates := make(Rates, len(ratesParams))
+	notFound := make(map[string]map[string]struct{})
+
+	for day, baseMap := range ratesParams {
+		rates[day] = make(map[string]map[string]float64)
+		notFound[day] = make(map[string]struct{})
+		for base, quotes := range baseMap {
+			baseUpper := strings.ToUpper(base)
+			rates[day][baseUpper] = make(map[string]float64)
+			notFound[day][baseUpper] = struct{}{}
+			for _, quote := range quotes {
+				quoteUpper := strings.ToUpper(quote)
+				var rate float64
+				if err := s.db.QueryRow(`SELECT rate FROM fx_rates WHERE date = ? AND base = ? AND quote = ?`, day, baseUpper, quoteUpper).Scan(&rate); err == nil {
+					rates[day][baseUpper][quoteUpper] = rate
+					delete(notFound[day], baseUpper)
+				}
+			}
+		}
+	}
+
+	for day, missingBases := range notFound {
+		dayTime, err := fx.FormatToTime(day)
+		if err != nil {
+			continue
+		}
+		for base := range missingBases {
+			go s.fetchRateAndStore(base, dayTime)
+		}
+	}
+	return rates, nil
+}
+
+func (s *sqliteStore) fetchRateAndStore(currency string, date time.Time) {
+	fetched, err := fx.RatesOn(currency, date)
+	if err != nil {
+		return
+	}
+	KeepOnlyValidCurrencies(fetched, currencyCatalog)
+	dateStr := fx.FormatToString(date)
+	baseUpper := strings.ToUpper(currency)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO fx_rates (date, base, quote, rate) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return
+	}
+	defer stmt.Close()
+	for quote, rate := range fetched {
+		if _, err := stmt.Exec(dateStr, baseUpper, quote, rate); err != nil {
+			return
+		}
+	}
+	tx.Commit()
 }

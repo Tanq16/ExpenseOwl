@@ -69,10 +69,10 @@ func main() {
 	}
 	log.Printf("Migrated %d categories", len(sourceDataConfig.Categories))
 
-	if err := destStore.UpdateCurrency(sourceDataConfig.Currency); err != nil {
+	if err := destStore.UpdateDefaultCurrency(sourceDataConfig.DefaultCurrency); err != nil {
 		log.Fatalf("Failed to migrate currency: %v", err)
 	}
-	log.Printf("Migrated currency: %s", sourceDataConfig.Currency)
+	log.Printf("Migrated currency: %s", sourceDataConfig.DefaultCurrency)
 
 	if err := destStore.UpdateStartDate(sourceDataConfig.StartDate); err != nil {
 		log.Fatalf("Failed to migrate start date: %v", err)

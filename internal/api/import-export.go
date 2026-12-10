@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -72,7 +74,11 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	reader := csv.NewReader(file)
+	reader, err := newCSVReader(file, r.FormValue("delimiter"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
+		return
+	}
 	records, err := reader.ReadAll()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
@@ -243,7 +249,11 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	reader := csv.NewReader(file)
+	reader, err := newCSVReader(file, r.FormValue("delimiter"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
+		return
+	}
 	records, err := reader.ReadAll()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Failed to read CSV file"})
@@ -342,6 +352,33 @@ func (h *Handler) ImportOldCSV(w http.ResponseWriter, r *http.Request) {
 		"new_categories":  newCategories,
 	})
 	log.Printf("HTTP: Imported %d expenses from CSV file. Skipped %d records.", importedCount, skippedCount)
+}
+
+func newCSVReader(r io.Reader, delimiter string) (*csv.Reader, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	reader := csv.NewReader(bytes.NewReader(data))
+	switch delimiter {
+	case ";":
+		reader.Comma = ';'
+	case "\t", "tab":
+		reader.Comma = '\t'
+	case ",":
+		reader.Comma = ','
+	default:
+		firstLine := string(bytes.SplitN(data, []byte("\n"), 2)[0])
+		commaCount := strings.Count(firstLine, ",")
+		semiCount := strings.Count(firstLine, ";")
+		tabCount := strings.Count(firstLine, "\t")
+		if semiCount > commaCount && semiCount >= tabCount {
+			reader.Comma = ';'
+		} else if tabCount > commaCount && tabCount > semiCount {
+			reader.Comma = '\t'
+		}
+	}
+	return reader, nil
 }
 
 func parseDate(dateStr string) (time.Time, error) {

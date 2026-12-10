@@ -4,6 +4,9 @@
 
 <h1 align="center">ExpenseOwl</h1><br>
 
+> [!IMPORTANT]
+> This project is undergoing a full functionality rewrite under the [`rewrite`](https://github.com/Tanq16/ExpenseOwl/tree/rewrite) branch.
+
 <p align="center">
 <a href="https://github.com/tanq16/expenseowl/actions/workflows/release.yml"><img src="https://github.com/tanq16/expenseowl/actions/workflows/release.yml/badge.svg" alt="Release"></a>&nbsp;<a href="https://github.com/Tanq16/expenseowl/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/tanq16/expenseowl"></a>&nbsp;<a href="https://hub.docker.com/r/tanq16/expenseowl"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/tanq16/expenseowl"></a>
 </p>

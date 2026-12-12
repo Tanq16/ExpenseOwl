@@ -122,8 +122,8 @@ function ctp(name) {
 
 function ctpChart(name) {
     const hex = ctp(name);
-    if (!ui.theme.light() || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-    return `${hex}bf`;
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    return `${hex}${ui.theme.light() ? 'bf' : 'cc'}`;
 }
 
 function catTone(cat) {
@@ -1530,7 +1530,7 @@ const pages = {
                             datasets: [
                                 { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28, order: 1 },
                                 { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28, order: 1 },
-                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctpChart('mauve'), backgroundColor: ctpChart('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
+                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctp('mauve'), backgroundColor: ctp('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
                             ],
                         },
                         options: {

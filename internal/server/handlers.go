@@ -1,0 +1,439 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tanq16/expenseowl/internal/ledger"
+)
+
+const (
+	maxJSONBytes       = 2 << 20
+	maxImportJSONBytes = 25 << 20
+	maxUploadBytes     = 12 << 20
+	maxBackupBytes     = 50 << 20
+)
+
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("failed to marshal response", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Add("Vary", "Accept-Encoding")
+	if len(data) >= 1024 && acceptsGzip(r) {
+		data = gzipped(data)
+		h.Set("Content-Encoding", "gzip")
+	}
+	w.WriteHeader(status)
+	w.Write(data)
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	status := http.StatusInternalServerError
+	msg := "internal server error"
+	if errors.Is(err, ledger.ErrNotFound) {
+		status = http.StatusNotFound
+		msg = "not found"
+	} else if errors.Is(err, ledger.ErrInvalid) {
+		status = http.StatusBadRequest
+		msg = strings.TrimPrefix(err.Error(), ledger.ErrInvalid.Error()+": ")
+	} else {
+		slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	writeJSON(w, r, status, map[string]string{"error": msg})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := json.UnmarshalRead(r.Body, dst); err != nil {
+		return fmt.Errorf("%w: %v", ledger.ErrInvalid, err)
+	}
+	return nil
+}
+
+func queryToday(r *http.Request) string {
+	if v := strings.TrimSpace(r.URL.Query().Get("today")); v != "" {
+		return v
+	}
+	return time.Now().UTC().Format("2006-01-02")
+}
+
+func queryTZOffset(r *http.Request) int {
+	v, err := strconv.Atoi(r.URL.Query().Get("tzOffset"))
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, r, http.StatusOK, s.store.GetConfig())
+}
+
+func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
+	var cfg ledger.Config
+	if err := readJSON(w, r, maxJSONBytes, &cfg); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	updated, err := s.store.UpdateConfig(cfg)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, updated)
+}
+
+func (s *Server) handleCurrencies(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, r, http.StatusOK, ledger.Currencies())
+}
+
+func (s *Server) handleCycle(w http.ResponseWriter, r *http.Request) {
+	cfg := s.store.GetConfig()
+	q := r.URL.Query()
+	year, errY := strconv.Atoi(q.Get("year"))
+	month, errM := strconv.Atoi(q.Get("month"))
+	var info ledger.CycleInfo
+	if errY == nil && errM == nil && year > 1900 && month >= 1 && month <= 12 {
+		info = ledger.CycleForMonth(year, month, cfg.CycleStartDay, cfg.CycleLabel)
+	} else {
+		info = ledger.CurrentCycle(queryToday(r), cfg.CycleStartDay, cfg.CycleLabel)
+	}
+	writeJSON(w, r, http.StatusOK, info)
+}
+
+func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := ledger.TransactionQuery{
+		StartDate:   q.Get("start"),
+		EndDate:     q.Get("end"),
+		Currency:    q.Get("currency"),
+		Type:        q.Get("type"),
+		Category:    q.Get("category"),
+		Tag:         q.Get("tag"),
+		Search:      q.Get("q"),
+		SortBy:      q.Get("sortBy"),
+		SortDir:     q.Get("sortDir"),
+		TZOffsetMin: queryTZOffset(r),
+	}
+	res, err := s.store.ListTransactions(query, queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, res)
+}
+
+func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
+	var tx ledger.Transaction
+	if err := readJSON(w, r, maxJSONBytes, &tx); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	created, err := s.store.CreateTransaction(tx)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusCreated, created)
+}
+
+func (s *Server) handleGetTransaction(w http.ResponseWriter, r *http.Request) {
+	tx, err := s.store.GetTransaction(r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, tx)
+}
+
+func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request) {
+	var tx ledger.Transaction
+	if err := readJSON(w, r, maxJSONBytes, &tx); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	scope := r.URL.Query().Get("scope")
+	updated, err := s.store.UpdateTransaction(r.PathValue("id"), tx, scope)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteTransaction(r.PathValue("id")); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleBulkCategory(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		IDs      []string `json:"ids"`
+		Category string   `json:"category"`
+	}
+	if err := readJSON(w, r, maxJSONBytes, &payload); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	count, err := s.store.BulkUpdateCategory(payload.IDs, payload.Category)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]int{"updated": count})
+}
+
+func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		IDs []string `json:"ids"`
+	}
+	if err := readJSON(w, r, maxJSONBytes, &payload); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	count, err := s.store.BulkDeleteTransactions(payload.IDs)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]int{"deleted": count})
+}
+
+func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+		writeError(w, r, fmt.Errorf("%w: upload too large or invalid form", ledger.ErrInvalid))
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, r, fmt.Errorf("%w: missing file field", ledger.ErrInvalid))
+		return
+	}
+	defer file.Close()
+
+	mimeType := header.Header.Get("Content-Type")
+	att, err := s.store.AddAttachment(r.PathValue("id"), header.Filename, mimeType, file)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusCreated, att)
+}
+
+func (s *Server) handleDeleteAttachment(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteAttachment(r.PathValue("id"), r.PathValue("attId")); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
+	f, att, err := s.store.OpenAttachment(r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	defer f.Close()
+	if att.MimeType != "" {
+		w.Header().Set("Content-Type", att.MimeType)
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename=%q`, att.Filename))
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	info, err := f.Stat()
+	if err != nil {
+		slog.Error("failed to stat attachment", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, att.Filename, info.ModTime(), f)
+}
+
+func (s *Server) handleListRecurring(w http.ResponseWriter, r *http.Request) {
+	rules, err := s.store.ListRecurringRules(queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, rules)
+}
+
+func (s *Server) handleCreateRecurring(w http.ResponseWriter, r *http.Request) {
+	var rule ledger.RecurringRule
+	if err := readJSON(w, r, maxJSONBytes, &rule); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	created, err := s.store.CreateRecurringRule(rule, queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusCreated, created)
+}
+
+func (s *Server) handleUpdateRecurring(w http.ResponseWriter, r *http.Request) {
+	var rule ledger.RecurringRule
+	if err := readJSON(w, r, maxJSONBytes, &rule); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	updated, err := s.store.UpdateRecurringRule(r.PathValue("id"), rule, queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, updated)
+}
+
+func (s *Server) handlePauseRecurring(w http.ResponseWriter, r *http.Request) {
+	updated, err := s.store.PauseRecurringRule(r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, updated)
+}
+
+func (s *Server) handleResumeRecurring(w http.ResponseWriter, r *http.Request) {
+	var rule ledger.RecurringRule
+	if err := readJSON(w, r, maxJSONBytes, &rule); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	updated, err := s.store.ResumeRecurringRule(r.PathValue("id"), rule, queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request) {
+	deleteHistory := r.URL.Query().Get("deleteHistory") == "true"
+	if err := s.store.DeleteRecurringRule(r.PathValue("id"), deleteHistory); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAnalysis(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	res, err := s.store.Analyze(
+		q.Get("period"),
+		q.Get("currency"),
+		q.Get("category"),
+		queryToday(r),
+		queryTZOffset(r),
+	)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, res)
+}
+
+func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := ledger.TransactionQuery{
+		StartDate:   q.Get("start"),
+		EndDate:     q.Get("end"),
+		Currency:    q.Get("currency"),
+		Type:        q.Get("type"),
+		Category:    q.Get("category"),
+		Tag:         q.Get("tag"),
+		Search:      q.Get("q"),
+		TZOffsetMin: queryTZOffset(r),
+	}
+	if query.Currency == "" {
+		query.Currency = "ALL"
+	}
+	var buf bytes.Buffer
+	if err := s.store.ExportCSV(&buf, query, queryToday(r)); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-export.csv"`)
+	w.WriteHeader(http.StatusOK)
+	w.Write(buf.Bytes())
+}
+
+func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request) {
+	bundle, err := s.store.ExportJSON(queryToday(r))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-export.json"`)
+	writeJSON(w, r, http.StatusOK, bundle)
+}
+
+func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	if err := s.store.ExportBackupZIP(&buf); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-backup.zip"`)
+	w.WriteHeader(http.StatusOK)
+	w.Write(buf.Bytes())
+}
+
+func (s *Server) handleImportTransactions(w http.ResponseWriter, r *http.Request) {
+	var req ledger.ImportRequest
+	if err := readJSON(w, r, maxImportJSONBytes, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	res, err := s.store.ImportTransactions(req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, res)
+}
+
+func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackupBytes)
+	if err := r.ParseMultipartForm(maxBackupBytes); err != nil {
+		writeError(w, r, fmt.Errorf("%w: backup archive too large or invalid form", ledger.ErrInvalid))
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, r, fmt.Errorf("%w: missing file field", ledger.ErrInvalid))
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxBackupBytes))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	res, err := s.store.RestoreBackupZIP(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, res)
+}

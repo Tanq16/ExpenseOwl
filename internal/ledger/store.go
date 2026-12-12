@@ -1,0 +1,658 @@
+package ledger
+
+import (
+	"cmp"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"uuid"
+)
+
+type Store struct {
+	mu             sync.Mutex
+	dir            string
+	txDir          string
+	attachmentsDir string
+	configPath     string
+	cfg            Config
+}
+
+func NewStore(dir string) (*Store, error) {
+	txDir := filepath.Join(dir, "transactions")
+	attachmentsDir := filepath.Join(dir, "attachments")
+	for _, d := range []string{dir, txDir, attachmentsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	s := &Store{
+		dir:            dir,
+		txDir:          txDir,
+		attachmentsDir: attachmentsDir,
+		configPath:     filepath.Join(dir, "config.json"),
+	}
+	if err := s.loadConfigLocked(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) loadConfigLocked() error {
+	data, err := os.ReadFile(s.configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		s.cfg = DefaultConfig()
+		return s.saveConfigLocked()
+	}
+	if err != nil {
+		return err
+	}
+	cfg := DefaultConfig()
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return err
+	}
+	s.cfg = normalizeConfig(cfg)
+	return nil
+}
+
+func (s *Store) saveConfigLocked() error {
+	data, err := json.Marshal(s.cfg, jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.configPath, data)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func normalizeConfig(cfg Config) Config {
+	cfg.DefaultCurrency = NormalizeCurrency(cfg.DefaultCurrency, "USD")
+	if cfg.CycleStartDay < 1 || cfg.CycleStartDay > 31 {
+		cfg.CycleStartDay = 1
+	}
+	if cfg.CycleLabel != CycleLabelStart && cfg.CycleLabel != CycleLabelEnd {
+		cfg.CycleLabel = CycleLabelStart
+	}
+	cfg.ExpenseCategories = normalizeCategories(cfg.ExpenseCategories, DefaultExpenseCategory)
+	cfg.IncomeCategories = normalizeCategories(cfg.IncomeCategories, DefaultIncomeCategory)
+	if cfg.RecurringRules == nil {
+		cfg.RecurringRules = []RecurringRule{}
+	}
+	return cfg
+}
+
+func normalizeCategories(cats []string, catchAll string) []string {
+	out := make([]string, 0, len(cats)+1)
+	seen := make(map[string]bool, len(cats)+1)
+	for _, c := range cats {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		key := strings.ToLower(c)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, c)
+	}
+	if !seen[strings.ToLower(catchAll)] {
+		out = append(out, catchAll)
+	}
+	return out
+}
+
+func normalizeTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := make(map[string]bool, len(tags))
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		key := strings.ToLower(t)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+func validateTransaction(tx *Transaction, cfg Config) error {
+	tx.Name = strings.TrimSpace(tx.Name)
+	if tx.Name == "" {
+		return fmt.Errorf("%w: name is required", ErrInvalid)
+	}
+	if tx.Type != TypeExpense && tx.Type != TypeIncome {
+		return fmt.Errorf("%w: type must be expense or income", ErrInvalid)
+	}
+	if math.IsNaN(tx.Amount) || math.IsInf(tx.Amount, 0) || tx.Amount <= 0 {
+		return fmt.Errorf("%w: amount must be positive", ErrInvalid)
+	}
+	tx.Amount = math.Round(tx.Amount*100) / 100
+	if tx.Currency == "" {
+		tx.Currency = cfg.DefaultCurrency
+	} else {
+		code := strings.ToUpper(strings.TrimSpace(tx.Currency))
+		if !IsValidCurrency(code) {
+			return fmt.Errorf("%w: invalid currency %q", ErrInvalid, tx.Currency)
+		}
+		tx.Currency = code
+	}
+	tx.Category = strings.TrimSpace(tx.Category)
+	if tx.Category == "" {
+		if tx.Type == TypeIncome {
+			tx.Category = DefaultIncomeCategory
+		} else {
+			tx.Category = DefaultExpenseCategory
+		}
+	}
+	tx.Tags = normalizeTags(tx.Tags)
+	tx.Notes = strings.TrimSpace(tx.Notes)
+	if tx.Date.IsZero() {
+		tx.Date = time.Now().UTC()
+	} else {
+		tx.Date = tx.Date.UTC()
+	}
+	if tx.Attachments == nil {
+		tx.Attachments = []Attachment{}
+	}
+	return nil
+}
+
+func (s *Store) GetConfig() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneConfig(s.cfg)
+}
+
+func cloneConfig(c Config) Config {
+	c.ExpenseCategories = slices.Clone(c.ExpenseCategories)
+	c.IncomeCategories = slices.Clone(c.IncomeCategories)
+	rules := make([]RecurringRule, len(c.RecurringRules))
+	for i, r := range c.RecurringRules {
+		r.Tags = slices.Clone(r.Tags)
+		rules[i] = r
+	}
+	c.RecurringRules = rules
+	return c
+}
+
+func (s *Store) UpdateConfig(next Config) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if next.CycleStartDay < 1 || next.CycleStartDay > 31 {
+		return Config{}, fmt.Errorf("%w: cycleStartDay must be between 1 and 31", ErrInvalid)
+	}
+	if next.CycleLabel != CycleLabelStart && next.CycleLabel != CycleLabelEnd {
+		return Config{}, fmt.Errorf("%w: cycleLabel must be start_month or end_month", ErrInvalid)
+	}
+	if !IsValidCurrency(next.DefaultCurrency) {
+		return Config{}, fmt.Errorf("%w: invalid currency", ErrInvalid)
+	}
+	next.DefaultCurrency = strings.ToUpper(strings.TrimSpace(next.DefaultCurrency))
+	next.ExpenseCategories = normalizeCategories(next.ExpenseCategories, DefaultExpenseCategory)
+	next.IncomeCategories = normalizeCategories(next.IncomeCategories, DefaultIncomeCategory)
+	next.RecurringRules = s.cfg.RecurringRules
+	s.cfg = next
+	if err := s.saveConfigLocked(); err != nil {
+		return Config{}, err
+	}
+	return cloneConfig(s.cfg), nil
+}
+
+func (s *Store) yearPath(year int) string {
+	return filepath.Join(s.txDir, fmt.Sprintf("%04d.json", year))
+}
+
+func (s *Store) listYearsLocked() ([]int, error) {
+	entries, err := os.ReadDir(s.txDir)
+	if err != nil {
+		return nil, err
+	}
+	years := make([]int, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		y, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+		years = append(years, y)
+	}
+	slices.Sort(years)
+	return years, nil
+}
+
+func (s *Store) loadYearLocked(year int) ([]Transaction, error) {
+	data, err := os.ReadFile(s.yearPath(year))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Transaction{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var txs []Transaction
+	if err := json.Unmarshal(data, &txs); err != nil {
+		return nil, err
+	}
+	for i := range txs {
+		if txs[i].Tags == nil {
+			txs[i].Tags = []string{}
+		}
+		if txs[i].Attachments == nil {
+			txs[i].Attachments = []Attachment{}
+		}
+	}
+	return txs, nil
+}
+
+func (s *Store) saveYearLocked(year int, txs []Transaction) error {
+	path := s.yearPath(year)
+	if len(txs) == 0 {
+		err := os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	slices.SortFunc(txs, func(a, b Transaction) int {
+		if c := b.Date.Compare(a.Date); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+	data, err := json.Marshal(txs, jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+func (s *Store) loadAllTransactionsLocked() ([]Transaction, error) {
+	years, err := s.listYearsLocked()
+	if err != nil {
+		return nil, err
+	}
+	var all []Transaction
+	for _, y := range years {
+		txs, err := s.loadYearLocked(y)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, txs...)
+	}
+	return all, nil
+}
+
+func (s *Store) findTransactionLocked(id string) (Transaction, int, int, []Transaction, error) {
+	years, err := s.listYearsLocked()
+	if err != nil {
+		return Transaction{}, 0, -1, nil, err
+	}
+	for _, y := range years {
+		txs, err := s.loadYearLocked(y)
+		if err != nil {
+			return Transaction{}, 0, -1, nil, err
+		}
+		idx := slices.IndexFunc(txs, func(t Transaction) bool { return t.ID == id })
+		if idx >= 0 {
+			return txs[idx], y, idx, txs, nil
+		}
+	}
+	return Transaction{}, 0, -1, nil, ErrNotFound
+}
+
+func (s *Store) CreateTransaction(tx Transaction) (Transaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := validateTransaction(&tx, s.cfg); err != nil {
+		return Transaction{}, err
+	}
+	tx.ID = uuid.NewV7().String()
+	year := tx.Date.Year()
+	txs, err := s.loadYearLocked(year)
+	if err != nil {
+		return Transaction{}, err
+	}
+	txs = append(txs, tx)
+	if err := s.saveYearLocked(year, txs); err != nil {
+		return Transaction{}, err
+	}
+	return tx, nil
+}
+
+func (s *Store) GetTransaction(id string) (Transaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, _, _, _, err := s.findTransactionLocked(id)
+	return tx, err
+}
+
+func (s *Store) UpdateTransaction(id string, updated Transaction, scope string) (Transaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, oldYear, idx, oldSlice, err := s.findTransactionLocked(id)
+	if err != nil {
+		return Transaction{}, err
+	}
+	if err := validateTransaction(&updated, s.cfg); err != nil {
+		return Transaction{}, err
+	}
+	updated.ID = existing.ID
+	updated.Attachments = existing.Attachments
+	updated.RecurringID = existing.RecurringID
+
+	if existing.RecurringID != "" && (scope == EditScopeFuture || scope == EditScopeAll) {
+		return s.updateRecurringTransactionsLocked(existing, updated, scope)
+	}
+
+	newYear := updated.Date.Year()
+	if newYear == oldYear {
+		oldSlice[idx] = updated
+		if err := s.saveYearLocked(oldYear, oldSlice); err != nil {
+			return Transaction{}, err
+		}
+		return updated, nil
+	}
+	oldSlice = slices.Delete(oldSlice, idx, idx+1)
+	if err := s.saveYearLocked(oldYear, oldSlice); err != nil {
+		return Transaction{}, err
+	}
+	newSlice, err := s.loadYearLocked(newYear)
+	if err != nil {
+		return Transaction{}, err
+	}
+	newSlice = append(newSlice, updated)
+	if err := s.saveYearLocked(newYear, newSlice); err != nil {
+		return Transaction{}, err
+	}
+	return updated, nil
+}
+
+func (s *Store) DeleteTransaction(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, year, idx, txs, err := s.findTransactionLocked(id)
+	if err != nil {
+		return err
+	}
+	txs = slices.Delete(txs, idx, idx+1)
+	if err := s.saveYearLocked(year, txs); err != nil {
+		return err
+	}
+	s.removeAttachmentFilesLocked(existing.Attachments)
+	return nil
+}
+
+func (s *Store) BulkUpdateCategory(ids []string, category string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	category = strings.TrimSpace(category)
+	if category == "" {
+		return 0, fmt.Errorf("%w: category is required", ErrInvalid)
+	}
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	years, err := s.listYearsLocked()
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, y := range years {
+		txs, err := s.loadYearLocked(y)
+		if err != nil {
+			return updated, err
+		}
+		changed := false
+		for i := range txs {
+			if idSet[txs[i].ID] {
+				txs[i].Category = category
+				changed = true
+				updated++
+			}
+		}
+		if changed {
+			if err := s.saveYearLocked(y, txs); err != nil {
+				return updated, err
+			}
+		}
+	}
+	return updated, nil
+}
+
+func (s *Store) BulkDeleteTransactions(ids []string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	years, err := s.listYearsLocked()
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, y := range years {
+		txs, err := s.loadYearLocked(y)
+		if err != nil {
+			return deleted, err
+		}
+		var kept []Transaction
+		var removedAttachments []Attachment
+		for _, tx := range txs {
+			if idSet[tx.ID] {
+				deleted++
+				removedAttachments = append(removedAttachments, tx.Attachments...)
+				continue
+			}
+			kept = append(kept, tx)
+		}
+		if len(kept) != len(txs) {
+			if err := s.saveYearLocked(y, kept); err != nil {
+				return deleted, err
+			}
+			s.removeAttachmentFilesLocked(removedAttachments)
+		}
+	}
+	return deleted, nil
+}
+
+func (s *Store) AddAttachment(txID, filename, mimeType string, r io.Reader) (Attachment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, year, idx, txs, err := s.findTransactionLocked(txID)
+	if err != nil {
+		return Attachment{}, err
+	}
+	ext, ok := allowedAttachmentExt(mimeType, filename)
+	if !ok {
+		return Attachment{}, fmt.Errorf("%w: unsupported attachment type %q", ErrInvalid, mimeType)
+	}
+	attID := uuid.New().String()
+	storedName := attID + ext
+	root, err := os.OpenRoot(s.attachmentsDir)
+	if err != nil {
+		return Attachment{}, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(storedName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return Attachment{}, err
+	}
+	n, copyErr := io.Copy(f, io.LimitReader(r, MaxAttachmentPDFBytes+1))
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil {
+		root.Remove(storedName)
+		return Attachment{}, cmp.Or(copyErr, closeErr)
+	}
+	if n > MaxAttachmentPDFBytes {
+		root.Remove(storedName)
+		return Attachment{}, fmt.Errorf("%w: attachment exceeds 10 MB limit", ErrInvalid)
+	}
+	att := Attachment{
+		ID:       attID,
+		Filename: sanitizeFilename(filename),
+		MimeType: mimeType,
+		Size:     n,
+		Ext:      ext,
+	}
+	tx.Attachments = append(tx.Attachments, att)
+	txs[idx] = tx
+	if err := s.saveYearLocked(year, txs); err != nil {
+		root.Remove(storedName)
+		return Attachment{}, err
+	}
+	return att, nil
+}
+
+func (s *Store) DeleteAttachment(txID, attID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, year, idx, txs, err := s.findTransactionLocked(txID)
+	if err != nil {
+		return err
+	}
+	attIdx := slices.IndexFunc(tx.Attachments, func(a Attachment) bool { return a.ID == attID })
+	if attIdx < 0 {
+		return ErrNotFound
+	}
+	att := tx.Attachments[attIdx]
+	tx.Attachments = slices.Delete(tx.Attachments, attIdx, attIdx+1)
+	txs[idx] = tx
+	if err := s.saveYearLocked(year, txs); err != nil {
+		return err
+	}
+	s.removeAttachmentFilesLocked([]Attachment{att})
+	return nil
+}
+
+func (s *Store) OpenAttachment(attID string) (*os.File, Attachment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := uuid.Parse(attID); err != nil {
+		return nil, Attachment{}, ErrNotFound
+	}
+	all, err := s.loadAllTransactionsLocked()
+	if err != nil {
+		return nil, Attachment{}, err
+	}
+	for _, tx := range all {
+		for _, att := range tx.Attachments {
+			if att.ID == attID {
+				root, err := os.OpenRoot(s.attachmentsDir)
+				if err != nil {
+					return nil, Attachment{}, err
+				}
+				defer root.Close()
+				f, err := root.Open(att.ID + att.Ext)
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						return nil, Attachment{}, ErrNotFound
+					}
+					return nil, Attachment{}, err
+				}
+				return f, att, nil
+			}
+		}
+	}
+	return nil, Attachment{}, ErrNotFound
+}
+
+func (s *Store) removeAttachmentFilesLocked(atts []Attachment) {
+	if len(atts) == 0 {
+		return
+	}
+	root, err := os.OpenRoot(s.attachmentsDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, a := range atts {
+		if a.ID == "" || a.Ext == "" {
+			continue
+		}
+		_ = root.Remove(a.ID + a.Ext)
+	}
+}
+
+func allowedAttachmentExt(mimeType, filename string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/webp":
+		return ".webp", true
+	case "image/jpeg", "image/jpg":
+		return ".jpg", true
+	case "image/png":
+		return ".png", true
+	case "image/gif":
+		return ".gif", true
+	case "application/pdf":
+		return ".pdf", true
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".webp":
+		return ".webp", true
+	case ".jpg", ".jpeg":
+		return ".jpg", true
+	case ".png":
+		return ".png", true
+	case ".gif":
+		return ".gif", true
+	case ".pdf":
+		return ".pdf", true
+	}
+	return "", false
+}
+
+func sanitizeFilename(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == "/" {
+		return "attachment"
+	}
+	return base
+}

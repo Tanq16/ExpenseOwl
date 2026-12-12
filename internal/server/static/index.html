@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ExpenseOwl</title>
+
+    <link rel="icon" type="image/svg+xml" href="/static/icons/logo.svg">
+    <link rel="manifest" href="/static/manifest.json">
+    <meta name="theme-color" content="#11111b">
+    <script>
+        if (localStorage.getItem('expenseowl.theme') === 'light') {
+            document.documentElement.classList.add('light');
+            document.querySelector('meta[name=theme-color]').content = '#f8f9fb';
+        }
+    </script>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="ExpenseOwl">
+
+    <link rel="stylesheet" href="/static/css/inter.css">
+    <link rel="stylesheet" href="/static/css/google-sans.css">
+    <link rel="stylesheet" href="/static/css/jetbrains-mono.css">
+
+    <script src="/static/js/lucide.min.js"></script>
+    <script src="/static/js/chart.umd.js"></script>
+    <script src="/static/js/tailwind.js"></script>
+    <style>
+      :root, .dark {
+        color-scheme: dark;
+        --ctp-rosewater: #f5e0dc; --ctp-flamingo: #f2cdcd; --ctp-pink: #f5c2e7;
+        --ctp-mauve: #cba6f7;     --ctp-red: #f38ba8;      --ctp-maroon: #eba0ac;
+        --ctp-peach: #fab387;     --ctp-yellow: #f9e2af;   --ctp-green: #a6e3a1;
+        --ctp-teal: #94e2d5;      --ctp-sky: #89dceb;      --ctp-sapphire: #74c7ec;
+        --ctp-blue: #89b4fa;      --ctp-lavender: #b4befe; --ctp-text: #cdd6f4;
+        --ctp-subtext1: #bac2de;  --ctp-subtext0: #a6adc8; --ctp-overlay2: #9399b2;
+        --ctp-overlay1: #7f849c;  --ctp-overlay0: #6c7086; --ctp-surface2: #585b70;
+        --ctp-surface1: #45475a;  --ctp-surface0: #313244; --ctp-base: #1e1e2e;
+        --ctp-mantle: #181825;    --ctp-crust: #11111b;
+      }
+      .light {
+        color-scheme: light;
+        --ctp-rosewater: #c06552; --ctp-flamingo: #cc5a5d; --ctp-pink: #cd48ad;
+        --ctp-mauve: #8839ef;     --ctp-red: #d20f39;      --ctp-maroon: #e64553;
+        --ctp-peach: #d75200;     --ctp-yellow: #b46f00;   --ctp-green: #269200;
+        --ctp-teal: #008c93;      --ctp-sky: #0086bb;      --ctp-sapphire: #008a9f;
+        --ctp-blue: #1e66f5;      --ctp-lavender: #5f71f8; --ctp-text: #4c4f69;
+        --ctp-subtext1: #545770;  --ctp-subtext0: #5c5f77; --ctp-overlay2: #6c6f85;
+        --ctp-overlay1: #737689;  --ctp-overlay0: #8c8fa1; --ctp-surface2: #bcc0cc;
+        --ctp-surface1: #ccd0da;  --ctp-surface0: #dce0e8; --ctp-base: #e6e9ef;
+        --ctp-mantle: #eff1f5;    --ctp-crust: #f8f9fb;
+      }
+      * { scrollbar-width: none; }
+      *::-webkit-scrollbar { display: none; }
+      ::selection { background: color-mix(in oklab, var(--ctp-mauve) 35%, transparent); color: var(--ctp-text); }
+      input:-webkit-autofill { -webkit-text-fill-color: var(--ctp-text); box-shadow: 0 0 0 100px var(--ctp-surface0) inset; caret-color: var(--ctp-text); }
+
+      @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+      @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+      @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+      @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    </style>
+    <style type="text/tailwindcss">
+      @theme inline {
+        --color-rosewater: var(--ctp-rosewater); --color-flamingo: var(--ctp-flamingo);
+        --color-pink: var(--ctp-pink);           --color-mauve: var(--ctp-mauve);
+        --color-red: var(--ctp-red);             --color-maroon: var(--ctp-maroon);
+        --color-peach: var(--ctp-peach);         --color-yellow: var(--ctp-yellow);
+        --color-green: var(--ctp-green);         --color-teal: var(--ctp-teal);
+        --color-sky: var(--ctp-sky);             --color-sapphire: var(--ctp-sapphire);
+        --color-blue: var(--ctp-blue);           --color-lavender: var(--ctp-lavender);
+        --color-text: var(--ctp-text);           --color-subtext1: var(--ctp-subtext1);
+        --color-subtext0: var(--ctp-subtext0);   --color-overlay2: var(--ctp-overlay2);
+        --color-overlay1: var(--ctp-overlay1);   --color-overlay0: var(--ctp-overlay0);
+        --color-surface2: var(--ctp-surface2);   --color-surface1: var(--ctp-surface1);
+        --color-surface0: var(--ctp-surface0);   --color-base: var(--ctp-base);
+        --color-mantle: var(--ctp-mantle);       --color-crust: var(--ctp-crust);
+      }
+      @theme {
+        --font-sans: 'Inter', sans-serif;
+        --font-display: 'Google Sans', sans-serif;
+        --font-mono: 'JetBrains Mono', monospace;
+        --font-mono--font-feature-settings: "calt" 0;
+        --breakpoint-3xl: 120rem;
+      }
+      @custom-variant hover {
+        @media (hover: hover) { &:hover { @slot; } }
+        &:active { @slot; }
+      }
+      @layer base {
+        button:not(:disabled), [role="button"], [role="option"], a[href], summary { cursor: pointer; }
+        button, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [role="tab"], summary, #nav a { user-select: none; -webkit-user-select: none; }
+        [data-scroll] { overscroll-behavior: contain; }
+      }
+    </style>
+</head>
+<body class="bg-crust text-subtext0 h-dvh overflow-hidden flex flex-col font-sans antialiased accent-mauve [-webkit-tap-highlight-color:transparent]">
+    <header class="shrink-0 flex flex-wrap items-center gap-3 px-3 pt-3 sm:flex-nowrap sm:px-4 sm:pt-4 lg:px-5 lg:pt-5">
+        <a href="#/overview" aria-label="ExpenseOwl" draggable="false" class="flex items-center gap-2.5 font-display text-xl font-medium text-text max-sm:mr-auto">
+            <img src="/static/icons/logo.svg" alt="" draggable="false" class="size-10 sm:size-11">
+            <span class="max-sm:hidden">ExpenseOwl</span>
+        </a>
+        <nav id="nav" class="flex gap-1 rounded-full bg-mantle p-1 max-sm:order-last max-sm:w-full sm:ml-auto"></nav>
+    </header>
+
+    <main id="view" class="flex-1 min-h-0 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5"></main>
+
+    <div id="layer-root"></div>
+
+    <script src="/static/ui.js"></script>
+    <script src="/static/app.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
+    </script>
+</body>
+</html>

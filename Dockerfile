@@ -1,25 +1,30 @@
-FROM golang:alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
 
 WORKDIR /app
+
+RUN apk add --no-cache git curl make
+
+COPY go.mod go.sum ./
+RUN go mod download
 
 COPY . .
 
-# Build the application
-RUN go build -o expenseowl ./cmd/expenseowl
+ARG TARGETOS TARGETARCH VERSION=dev-build
 
-# Use a minimal alpine image for running
-FROM alpine:latest
+RUN make assets && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+      -ldflags="-s -w -X 'main.Version=${VERSION}'" \
+      -o /app/expenseowl .
+
+FROM alpine:3.24.4
+
+RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
-
-# Create data directory if not exists
-RUN mkdir -p /app/data
-
-# Copy the binary from builder
 COPY --from=builder /app/expenseowl .
 
-# Expose the default port
+ENV HOME=/data
+VOLUME ["/data"]
 EXPOSE 8080
-
-# Run the server
-CMD ["./expenseowl"]
+ENTRYPOINT ["./expenseowl"]
+CMD ["-config", "/data", "-listen", "0.0.0.0:8080"]

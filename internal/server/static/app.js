@@ -1467,9 +1467,9 @@ const pages = {
                         data: {
                             labels: data.series.map((p) => p.label),
                             datasets: [
-                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28 },
-                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28 },
-                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctpChart('mauve'), backgroundColor: ctpChart('mauve'), tension: 0.3, pointRadius: 3 },
+                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctpChart('mauve'), backgroundColor: ctpChart('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
                             ],
                         },
                         options: {

@@ -1,237 +1,149 @@
-<p align="center">
-<img src="/assets/logo.png" alt="ExpenseOwl Logo" width="200" height="200" /><br>
-</p>
+<div align="center">
+  <img src="assets/logo.svg" alt="ExpenseOwl Logo" width="160">
+  <h1>ExpenseOwl</h1>
 
-<h1 align="center">ExpenseOwl</h1><br>
+  <a href="https://github.com/tanq16/expenseowl/actions/workflows/release.yml"><img alt="Build Workflow" src="https://github.com/tanq16/expenseowl/actions/workflows/release.yml/badge.svg"></a>&nbsp;<a href="https://github.com/tanq16/expenseowl/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/tanq16/expenseowl"></a>&nbsp;<a href="https://hub.docker.com/r/tanq16/expenseowl"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/tanq16/expenseowl"></a><br><br>
+  <a href="#features">Features</a> &bull; <a href="#screenshots">Screenshots</a> &bull; <a href="#install">Install</a> &bull; <a href="#usage">Usage</a> &bull; <a href="#notes">Notes</a>
+</div>
 
-> [!IMPORTANT]
-> This project is undergoing a full functionality rewrite under the [`rewrite`](https://github.com/Tanq16/ExpenseOwl/tree/rewrite) branch.
+---
 
-<p align="center">
-<a href="https://github.com/tanq16/expenseowl/actions/workflows/release.yml"><img src="https://github.com/tanq16/expenseowl/actions/workflows/release.yml/badge.svg" alt="Release"></a>&nbsp;<a href="https://github.com/Tanq16/expenseowl/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/tanq16/expenseowl"></a>&nbsp;<a href="https://hub.docker.com/r/tanq16/expenseowl"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/tanq16/expenseowl"></a>
-</p>
+ExpenseOwl is a self-hosted expense and cashflow tracker shipped as a single Go binary with an embedded web interface and plain JSON file storage.
 
-<p align="center">
-<a href="#why-create-this">Why Create This?</a>&nbsp;&bull;&nbsp;<a href="#features">Features</a>&nbsp;&bull;&nbsp;<a href="#screenshots">Screenshots</a><br><a href="#installation">Installation</a>&nbsp;&bull;&nbsp;<a href="#usage">Usage</a>&nbsp;&bull;&nbsp;<a href="#contributing">Contributing</a>
-</p>
+It exists to track spending, income, and recurring bills quickly on a homelab or laptop with zero external requests. It is not a double-entry accounting suite or an envelope budgeting app.
 
-<br>
+## Features
 
-<p align="center">
-<b>ExpenseOwl</b> is an extremely simple self-hosted expense tracking system with a modern monthly pie-chart visualization and cashflow showcase.
-</p>
+- **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
+- **Overview and billing cycles**: Monthly category doughnut chart, cashflow stats, recent activity, and configurable billing cycle start day (`1-31`) with start-month or end-month labeling.
+- **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk category updates, bulk delete, and sticky "Add more" batch entry.
+- **Native multi-currency**: Static ISO 4217 currency catalog formatted via `Intl.NumberFormat`, native currency per transaction, and exclusive single-currency filtering across tables and charts.
+- **Receipts and attachments**: Attach images and PDFs (up to 10 MB) to any transaction, with automatic browser-side `<canvas>` compression for images over 400 KB and a full-screen image viewer.
+- **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
+- **Analysis dashboard**: Time-series Income vs. Expense cashflow across `1M`, `6M`, `YTD`, `1Y`, and `All`, category breakdown meters, largest expenses, and consistent spend insights.
+- **Guided import and full backup**: CSV and JSON import with column mapping, duplicate skipping, and presets for ExpenseOwl, Actual Budget, Firefly III, YNAB, and Mint, plus CSV, JSON, and full ZIP backup/restore.
+- **Self-contained UI and PWA**: Catppuccin Mocha dark theme with opt-in Light mode, self-hosted fonts and icons, and installable PWA support.
 
-<br>
-
-# Why Create This?
-
-There are a ton of amazing projects for expense tracking across GitHub ([Actual](https://github.com/actualbudget/actual), [Firefly III](https://github.com/firefly-iii/firefly-iii), etc.). They're all incredible! I just don't find them *fast* and *simple*. They offer too many features I never use (like accounts or complex budgeting). *Don't get me wrong!* They're amazing when complexity is needed, but I wanted something ***dead simple*** that gives me a quick monthly look at my expenses. NOTHING else!
-
-So, I created this project and I use it in my home lab for expenses. The primary intention is to track spending across your categories in a simplistic manner. No complications, searching, budgeting. This is *not* a budgeting app; it's for tracking.
-
-# Features
-
-### Core Functionality
-
-- Quick expense/income add (only date, amount, and category are required)
-- Single-user focused (mainly for a home lab deployment)
-- Recurring transactions for both income and expenses
-- Custom categories, currency symbols, and start date via app settings
-- Optional tags for further classification
-- Beautiful interface with both light and dark themes
-- Self-contained binary and container image to ensure no internet interaction
-- Multi-architecture Docker container with support for persistent storage
-- PWA support for using the app on smartphone
-
-### Visualization
-
-1. Main dashboard - category breakdown (pie chart) and cashflow indicator
-    - Click on a category to exclude it from the pie chart; click again to add it back
-    - Visualize the month's breakdown without considering some categories like Rent
-    - Cashflow shows total income, total expenses, and balance (red or green based on +ve or -ve)
-2. Table view for detailed expense listing
-    - View monthly or all expenses chronologically and delete them (hold shift to skip confirm)
-    - Use the browser to search for a name or tags if needed
-    - Tags show up if at least one transaction uses it; 
-3. Settings page for configurations and additional features
-    - Reorder, add, or remove custom categories
-    - Select a custom currency symbol and a custom start date
-    - Exporting data as CSV and import CSV from virtually anywhere
-
-### Progressive Web App (PWA)
-
-The front end of ExpenseOwl can be installed as a Progressive Web App on desktop and mobile devices (i.e., the back end still needs to be self-hosted). To install:
-
-- Desktop: Click the install icon in your browser's address bar
-- iOS: Use Safari's "Add to Home Screen" option in the share menu
-- Android: Use Chrome's "Install" option in the menu
-
-# Screenshots
-
-Dashboard Showcase:
-
-| | Desktop View | Mobile View |
-| --- | --- | --- |
-| Dark | <img src="/assets/ddark-main.png" alt="Dashboard Dark" /> | <img src="/assets/mdark-main.png" alt="Mobile Dashboard Dark" /> |
-| Light | <img src="/assets/dlight-main.png" alt="Dashboard Light" /> | <img src="/assets/mlight-main.png" alt="Mobile Dashboard Light" /> |
+## Screenshots
 
 <details>
-<summary>Expand this to see screenshots of other pages</summary>
+<summary>Click to expand</summary>
 
-| | Desktop View | Mobile View |
-| --- | --- | --- |
-| Table Dark | <img src="/assets/ddark-table.png" alt="Dashboard Dark" /> | <img src="/assets/mdark-table.png" alt="Mobile Dashboard Dark" /> |
-| Table Light | <img src="/assets/dlight-table.png" alt="Dashboard Light" /> | <img src="/assets/mlight-table.png" alt="Mobile Dashboard Light" /> |
-| Settings Dark | <img src="/assets/ddark-settings.png" alt="Table Dark" /> | <img src="/assets/mdark-settings.png" alt="Mobile Table Dark" /> |
-| Settings Light | <img src="/assets/dlight-settings.png" alt="Table Light" /> | <img src="/assets/mlight-settings.png" alt="Mobile Table Light" /> |
+### Overview
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/overview-desktop.png" alt="Overview desktop" width="100%" /> | <img src="assets/overview-mobile.png" alt="Overview mobile" width="100%" /> |
+
+### Overview (Light)
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/overview-light-desktop.png" alt="Overview light desktop" width="100%" /> | <img src="assets/overview-light-mobile.png" alt="Overview light mobile" width="100%" /> |
+
+### Transactions
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/transactions-desktop.png" alt="Transactions desktop" width="100%" /> | <img src="assets/transactions-mobile.png" alt="Transactions mobile" width="100%" /> |
+
+### Recurring
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/recurring-desktop.png" alt="Recurring desktop" width="100%" /> | <img src="assets/recurring-mobile.png" alt="Recurring mobile" width="100%" /> |
+
+### Analysis
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/analysis-desktop.png" alt="Analysis desktop" width="100%" /> | <img src="assets/analysis-mobile.png" alt="Analysis mobile" width="100%" /> |
+
+### Settings
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/settings-desktop.png" alt="Settings desktop" width="100%" /> | <img src="assets/settings-mobile.png" alt="Settings mobile" width="100%" /> |
+
+### Admin
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/admin-desktop.png" alt="Admin desktop" width="100%" /> | <img src="assets/admin-mobile.png" alt="Admin mobile" width="100%" /> |
 
 </details>
 
-# Installation
+## Install
 
-The recommended installation method is Docker. To run the container via CLI, use the following command:
+### Docker
 
 ```bash
-docker run --rm -d \
-  --name expenseowl \
+mkdir -p $HOME/.expenseowl
+```
+```bash
+docker run -d --name expenseowl \
   -p 8080:8080 \
-  -v expenseowl:/app/data \
-  tanq16/expenseowl:main
+  -v $HOME/.expenseowl:/data \
+  tanq16/expenseowl:latest
 ```
 
-To use Docker compose, use this YAML definition:
+On Linux, add `--user "$(id -u):$(id -g)"` so files in the mounted folder stay yours.
+
+Available at `http://localhost:8080`. The same setup as a compose file:
 
 ```yaml
 services:
   expenseowl:
-    image: tanq16/expenseowl:main
+    image: tanq16/expenseowl:latest
+    container_name: expenseowl
+    user: "${PUID:-0}:${PGID:-0}" # on Linux, set PUID and PGID in .env
     restart: unless-stopped
     ports:
-      - 5006:8080 # change 5006 to what you want to expose on
+      - "8080:8080"
     volumes:
-      - /home/tanq/expenseowl:/app/data # change dir as needed
+      - ./data:/data # change as needed
 ```
 
-<details>
-<summary>Expand this to see additional execution options</summary>
+### Binary Releases
 
-### Using the Binary or Building from Source
-
-Download the appropriate binary from the project releases. The binary automatically sets up a `data` directory in your CWD, and starts the app at `http://localhost:8080`.
-
-To build the binary yourself:
+Prebuilt static binaries are published on the [Releases](https://github.com/tanq16/expenseowl/releases) page for Linux and macOS (`amd64` and `arm64`).
 
 ```bash
-git clone https://github.com/tanq16/expenseowl.git && \
-cd expenseowl && \
-go build ./cmd/expenseowl
+./expenseowl -config ./data -listen 127.0.0.1:8080
 ```
 
-### Kubernetes Deployment
+### Kubernetes
 
-This is a community-contributed Kubernetes spec. Treat it as a sample and review before deploying to your cluster. Read the [associated readme](./kubernetes/README.md) for more information.
+Community-maintained manifests live under [kubernetes/](kubernetes/).
 
-</details>
+### Building from Source
 
-# Usage
+Requires Go 1.27+ and `curl`.
 
-Once deployed, use the web interface to do everything. Access it through your browser:
+```bash
+make build
+./expenseowl
+```
 
-- Dashboard: `http://localhost:8080/`
-- Table View: `http://localhost:8080/table`
-- Settings: `http://localhost:8080/settings`
+## Usage
 
-> [!NOTE]
-> This app does not include authentication, so deploy carefully. I don't want to add half-baked authentication, so use Authelia, or equivalent as needed. ExpenseOwl works well with a reverse proxy like Nginx Proxy Manager too and is intended for homelab use only.
+### Flags
 
-### Conventions
+| Flag | Default | Description |
+|---|---|---|
+| `-config` | `~/.config/expenseowl` | Directory holding auth state (`users.json`, `sessions.json`, `tokens.json`, `spaces.json`) and per-account `spaces/` data |
+| `-listen` | `127.0.0.1:8080` | Address and port to listen on (container defaults to `0.0.0.0:8080`) |
+| `-trusted-proxies` | `127.0.0.0/8,::1/128` | Comma-separated CIDRs of reverse proxies allowed to supply `X-Forwarded-For` |
+| `-debug` | `false` | Enable debug logging |
 
-Since writing the app, I've found a ton of ways applications handle expenses. Release v4.0 solidifies the conventions I will continue to maintain the app in.
+On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view.
 
-- Expenses are categorized by a -ve value, while income or reimbursement (designated by the `Report as gain` checkbox) are +ve
-- Expense dates are stored as UTC strings in RFC3339 format, however, the frontend hides the time value from the user; users are meant to select a date, and the current local time is automatically added to the given date
-- Future and recurring expenses extending into future dates are added immediately to the backend
-- The primary way to use ExpenseOwl is to quick review the month's stats via the pie chart - this allows users to make a mental note and soft decision of where to spend money, without the effort of maintaining a budget
-- Categories are meant to be used as a classification criteria - example, how much did I spend on food, groceries, and utilities, etc.
-- Tags are optional and are meant to assign features and characteristics to expenses.
+All ledger settings (default currency, billing cycle start day and label, expense and income categories, and light/dark theme) are configured in the Settings view and persisted inside the `-config` directory.
 
-> [!NOTE]
-> While these conventions can change during the project's lifecycle, largely, the intention (stemming from the motivation to build ExpenseOwl) behind simple, manual, easy tracking will not change.
+## Notes
 
-### Configuration Options
-
-With the exception of [Data backends](#data-backends), all configuration of ExpenseOwl happens via the application UI. The list of all such options available via the settings page (`/settings` endpoint) is as follows:
-
-- Category Settings:
-- Currency Symbol:
-  - This is a frontend symbol configuration on what symbol to use to show amount values
-  - Each currency has its default behavior for using `,` or `.` as separators (and if it uses decimals or not)
-- Start Date:
-  - This is a custom day of the month from when the expenses will be displayed
-  - Example: setting it to 5 means, expenses for each month will be counted from 5th to next month's 4th
-- Recurring Transactions:
-  - A recurring transaction can be for an expense or an income (gain)
-  - Given a value for number of occurences and a start date, the app will add the transactions accordingly
-  - Recurring transactions will be listed at the bottom of the page and can be edited/removed (all or future only transactions)
-  - Recurring transactions allow similar options as normal expenses - category, tags, amount, name
-- Theme Settings: supports light and dark theme, with default behavior to adapt to system
-- Import/Export Data: covered under [Data Import/Export](#data-importexport)
-
-### Data Backends
-
-ExpenseOwl supports two data backends - JSON (default), Postgres, and SQLite. Postgres was added with v4.0 of the app primarily for homelabbers to reuse their Postgres instances as needed for better backup compatibility.
-
-Ideally, you need not configure anything differently for the JSON backend. ExpenseOwl automatically creates the data directory and the `.json` files. You may, however, want to mount a specific volume to `/app/data` within the container for persistence.
-
-For configuring Postgres, use the following environment variables:
-
-| Variable | Sample Value | Details |
-| --- | --- | --- |
-| STORAGE_TYPE | postgres | defaults to `json`, hence JSON backend is default |
-| STORAGE_URL | "localhost:5432/expenseowldb" | format - SERVER/DB - the sslmode value is set by the next variable |
-| STORAGE_SSL | require | can be one of `disable` (default), `verify-full`, `verify-ca`, or `require` |
-| STORAGE_USER | testuser | the user to authenticate with your Postgres instance |
-| STORAGE_PASS | testpassword | the password for the Postgres user |
-
-The app has been tested with SSL mode for Postgres set to disable for simplicity.
-
-For configuring SQLite, use the following environment variables:
-
-| Variable | Sample Value | Details |
-| --- | --- | --- |
-| STORAGE_TYPE | sqlite | defaults to `json`, hence JSON backend is default |
-| STORAGE_URL | "./data/expenseowl.db" | this is the SQLite file or `:memory:` for in-memory storage|
-
-> [!TIP]
-> The environment variables can be set for using `-e` in the command line or `environment` in a compose stack.
-
-> [!TIP]
-> Having learnt more Go, I introduced the Storage interface in v4.0, making it easy to add any storage backend by simply implementing the interface.
-
-### Data Import/Export
-
-ExpenseOwl is meant to make things simple, and importing CSV abides by the same philosophy. ExpenseOwl will accept any CSV file as long as it contains the columns - `name`, `category`, `amount`, and `date`. This is case-insensitive so `name` or `Name` doesn't matter.
-
-> [!TIP]
-> This feature allows ExpenseOwl to use exported data from any tool as long as the required categories are present, making it insanely easy to shift from any provider.
-
-> [!WARNING]
-> The recommended format for the date is RFC3339. Additionally, ExpenseOwl can ingest several other time formats, including a short, human written date like `2012/8/14` (14th August 2012).
-> HOWEVER !!!
-> ExpenseOwl only ingests date in YYYY-MM-DD (this order). ExpenseOwl does NOT deal with MM/DD or DD/MM. Full 4 digit year comes first, followed by month, and lastly the date.
-
-> [!NOTE]
-> ExpenseOwl goes through every row in the imported data, and will intelligently fail on rows that have invalid or absent data. There is a 10 millisecond delay per record to reduce disk/db overhead, so please allow appropriate time for ingestion (eg. ~10 seconds for 1000 records).
-
-Data exported as CSV will include expense IDs, so when importing the same CSV file, IDs will be maintained and skipped appropriately.
-
-An `Import from ExpenseOwl v3.2-` will be present for v4.X to allow pulling in data from past releases.
-
-# Contributing
-
-Contributions are welcome; please ensure they align with the project's philosophy of maintaining simplicity by strictly using the current tech stack (Go for backend; HTML, CSS, JS for frontend). It is intended for home lab use, i.e., a self-hosted first approach (containerized use). Consider the following:
-
-- Additions should have sensible defaults without breaking foundations
-- Environment variables can be used for system configuration in container and binary
-- Found a typo or need to ask a question? Please open an issue instead of a PR
-- To add a new backend type (say SQL, NocoDB, etc.), a new file can be added in the backend that implements the Storage interface
+- **Storage layout**: Auth state lives in `-config` (`users.json`, `sessions.json`, `tokens.json`, `spaces.json` at mode `0600`) alongside per-account directories under `spaces/<id>/` holding `config.json`, year-sharded `transactions/<YYYY>.json`, and `attachments/<uuid>.<ext>`. Every write is atomic via temp-file rename.
+- **Authentication**: Session cookies carry `Secure` and `HttpOnly`, so sign-in works over HTTPS or `localhost`. If the admin forgets their password, remove the admin entry from `users.json` and restart to print a fresh setup token while keeping users and ledger data intact.
+- **Timestamps**: Transactions are stored in UTC RFC3339 and rendered in the browser's local timezone. Entries added for today use the current local time; past, future, and recurring entries use local noon to avoid date drift across timezones.
+- **No external requests**: All fonts, icons, scripts, and the ISO 4217 currency catalog are embedded in the binary. Multi-currency totals stay exact by filtering charts and tables to one currency at a time.
+- **PWA**: Installable on desktop and mobile browsers over HTTPS (or `localhost`). The service worker is a no-op so deployments never serve stale cached assets.

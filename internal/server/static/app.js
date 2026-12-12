@@ -1,0 +1,1914 @@
+const CAT_TONES = ['mauve', 'sapphire', 'teal', 'peach', 'pink', 'lavender', 'yellow', 'sky', 'flamingo', 'maroon', 'rosewater'];
+
+const state = {
+    me: null,
+    spaceId: '',
+    config: null,
+    currencies: [],
+    cycle: null,
+    currency: '',
+    txView: {
+        allDates: false,
+        type: 'all',
+        category: '',
+        tag: '',
+        user: '',
+        search: '',
+        sortBy: 'date',
+        sortDir: 'desc',
+        selected: new Set(),
+        items: [],
+    },
+    recurringFilter: 'active',
+    analysis: {
+        period: '6_months',
+        category: '',
+    },
+    charts: [],
+};
+
+const currentSpace = () => state.me?.spaces?.find((s) => s.id === state.spaceId) || null;
+const isSharedSpace = () => (currentSpace()?.members?.length || 0) > 1;
+const memberName = (uid) => currentSpace()?.members?.find((m) => m.id === uid)?.username || '';
+const userAvatar = (uid, size = 'size-6 text-[11px]') => {
+    if (!isSharedSpace() || !uid) return '';
+    const name = memberName(uid);
+    return name ? ui.avatar(name, authUI.userTone(name), size, name) : '';
+};
+const spaceUrl = (path) => `/api/spaces/${encodeURIComponent(state.spaceId)}${path}`;
+const noSpaceEmpty = () => `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'wallet', title: 'No ledger assigned', hint: 'Ask your admin to add you to a personal or shared account.', fill: false })}</section>`;
+
+const api = {
+    async req(url, opts = {}) {
+        const res = await fetch(url, opts);
+        if (res.status === 401 && !url.startsWith('/api/auth/login')) {
+            app.signedOut();
+            throw Object.assign(new Error('signed out'), { status: 401 });
+        }
+        if (res.status === 204) return null;
+        const ct = res.headers.get('content-type') || '';
+        const body = ct.includes('application/json') ? await res.json().catch(() => null) : await res.text();
+        if (!res.ok) {
+            const msg = (typeof body === 'object' ? body?.error : body) || res.statusText || `HTTP ${res.status}`;
+            throw Object.assign(new Error(msg), { status: res.status, data: body });
+        }
+        return body;
+    },
+    get: (url) => api.req(url),
+    post: (url, data) => api.req(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    put: (url, data) => api.req(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    del: (url) => api.req(url, { method: 'DELETE' }),
+};
+
+const todayYMD = () => ui.ymd(new Date());
+const tzOffset = () => new Date().getTimezoneOffset();
+
+function fmtMoney(amount, currency) {
+    const code = currency || state.config?.defaultCurrency || 'USD';
+    try {
+        return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(Number(amount) || 0);
+    } catch {
+        return `${code} ${(Number(amount) || 0).toFixed(2)}`;
+    }
+}
+
+function fmtLocalDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function fmtLocalDateTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function isoToLocalYMD(iso) {
+    if (!iso) return todayYMD();
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? todayYMD() : ui.ymd(d);
+}
+
+function buildTxTimestamp(ymdStr) {
+    const t = todayYMD();
+    if (!ymdStr || ymdStr === t) return new Date().toISOString();
+    const [y, m, d] = ymdStr.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0, 0).toISOString();
+}
+
+function parseAmount(raw) {
+    const cleaned = String(raw ?? '').trim().replace(/\s+/g, '').replace(/[^0-9.,-]/g, '');
+    if (!cleaned) return NaN;
+    let normalized = cleaned;
+    const lastComma = cleaned.lastIndexOf(',');
+    const lastDot = cleaned.lastIndexOf('.');
+    if (lastComma > lastDot) {
+        normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    } else if (lastDot > lastComma) {
+        normalized = cleaned.replace(/,/g, '');
+    } else {
+        normalized = cleaned.replace(',', '.');
+    }
+    const n = Number(normalized);
+    return Number.isFinite(n) ? Math.abs(n) : NaN;
+}
+
+function ctp(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(`--ctp-${name}`).trim();
+}
+
+function ctpChart(name) {
+    const hex = ctp(name);
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    return `${hex}${ui.theme.light() ? 'bf' : 'cc'}`;
+}
+
+function catTone(cat) {
+    let h = 0;
+    for (let i = 0; i < cat.length; i++) h = (h * 31 + cat.charCodeAt(i)) >>> 0;
+    return CAT_TONES[h % CAT_TONES.length];
+}
+
+function destroyCharts() {
+    for (const c of state.charts) c.destroy();
+    state.charts = [];
+}
+
+function currencyOptions(codes) {
+    const list = codes?.length ? codes : state.currencies.map((c) => c.code);
+    const byCode = new Map(state.currencies.map((c) => [c.code, c]));
+    return list.map((code) => {
+        const c = byCode.get(code);
+        return { value: code, label: c ? `${c.code} (${c.symbol})` : code, hint: c ? c.name : '' };
+    });
+}
+
+function allCurrencyOptions() {
+    return state.currencies.map((c) => ({ value: c.code, label: `${c.code} (${c.symbol})`, hint: c.name }));
+}
+
+function intervalLabel(r) {
+    switch (r.interval) {
+        case 'daily': return 'Daily';
+        case 'custom_days': return `Every ${r.intervalDays} day${r.intervalDays === 1 ? '' : 's'}`;
+        case 'weekly': return 'Weekly';
+        case 'monthly': return 'Monthly';
+        case 'quarterly': return 'Quarterly';
+        case 'yearly': return 'Yearly';
+        default: return r.interval;
+    }
+}
+
+async function compressImageIfNeeded(file) {
+    if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.size <= 400 * 1024) {
+        return file;
+    }
+    const bitmap = await createImageBitmap(file);
+    let maxEdge = 2048;
+    let quality = 0.92;
+    const render = async () => {
+        const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+        const w = Math.max(1, Math.round(bitmap.width * scale));
+        const h = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
+        const blob = await new Promise((res) => canvas.toBlob((b) => res(b), 'image/webp', quality))
+            || await new Promise((res) => canvas.toBlob((b) => res(b), 'image/jpeg', quality));
+        return blob;
+    };
+    let blob = await render();
+    if (blob && blob.size > 400 * 1024) {
+        maxEdge = 1600;
+        quality = 0.82;
+        blob = await render();
+    }
+    bitmap.close();
+    if (!blob || blob.size >= file.size) return file;
+    const ext = blob.type === 'image/webp' ? '.webp' : '.jpg';
+    const base = file.name.replace(/\.[^.]+$/, '');
+    return new File([blob], `${base}${ext}`, { type: blob.type });
+}
+
+function openImageViewer(src, title) {
+    const viewer = document.createElement('section');
+    viewer.className = 'fixed inset-0 z-[75] flex items-center justify-center bg-base [animation:fade-in_.15s_ease-out]';
+    viewer.innerHTML = `
+        <img src="${ui.esc(src)}" alt="${ui.esc(title)}" class="max-h-full max-w-full object-contain">
+        <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 p-3 *:pointer-events-auto">
+            <span class="flex h-10 min-w-0 items-center rounded-full bg-surface0 px-4 max-sm:hidden"><span data-tip="${ui.esc(title)}" data-tip-truncate class="truncate text-sm text-text">${ui.esc(title)}</span></span>
+            <span class="ml-auto"></span>
+            ${ui.iconButton('x', { tip: 'Close', variant: 'secondary', attrs: 'data-viewer-close' })}
+        </div>`;
+    ui.layer().appendChild(viewer);
+    ui.icons(viewer);
+    const close = () => {
+        viewer.remove();
+        document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', onKey, true);
+    viewer.querySelector('[data-viewer-close]').addEventListener('click', close);
+    viewer.addEventListener('click', (e) => { if (e.target === viewer) close(); });
+}
+
+function cycleBar(cycle) {
+    if (!cycle) return '';
+    return `<div class="inline-flex items-center justify-between gap-1 rounded-full bg-mantle p-1 max-sm:flex max-sm:w-full">
+        ${ui.iconButton('chevron-left', { tip: 'Previous cycle', size: 'sm', action: 'cycle-prev' })}
+        <span class="px-2 text-sm font-medium text-text whitespace-nowrap">${ui.esc(cycle.label)}<span class="ml-2 text-xs font-normal text-overlay1 max-md:hidden">${ui.fmtDate(cycle.startDate)} - ${ui.fmtDate(cycle.endDate)}</span></span>
+        <span class="flex items-center gap-0.5">${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}</span>
+    </div>`;
+}
+
+async function loadCycle(year, month) {
+    if (!state.spaceId) {
+        state.cycle = null;
+        return;
+    }
+    const params = new URLSearchParams({ today: todayYMD() });
+    if (year && month) {
+        params.set('year', String(year));
+        params.set('month', String(month));
+    }
+    state.cycle = await api.get(spaceUrl(`/cycle?${params}`));
+}
+
+async function shiftCycle(delta) {
+    if (!state.cycle) await loadCycle();
+    const d = new Date(state.cycle.year, state.cycle.month - 1 + delta, 1);
+    await loadCycle(d.getFullYear(), d.getMonth() + 1);
+    app.refresh();
+}
+
+function renderAmount(tx) {
+    const color = tx.type === 'income' ? 'text-green' : 'text-red';
+    const badge = tx.currency !== state.config.defaultCurrency ? ` ${ui.chip(tx.currency, { mono: true })}` : '';
+    return `<span class="font-mono text-sm font-medium tabular-nums ${color}">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>${badge}`;
+}
+
+function openTransactionModal({ tx = null, onSaved = null } = {}) {
+    const isEdit = Boolean(tx);
+    let currentType = tx ? tx.type : 'expense';
+    let currentCurrency = tx ? tx.currency : (state.currency || state.config.defaultCurrency);
+    let currentDate = tx ? isoToLocalYMD(tx.date) : todayYMD();
+    let currentTags = tx ? [...(tx.tags || [])] : [];
+    let existingAttachments = tx ? [...(tx.attachments || [])] : [];
+    let pendingFiles = [];
+    let editScope = 'single';
+    let addMore = false;
+
+    const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
+    const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
+    let currentCategory = tx ? tx.category : (catList(currentType)[0] || defaultCat(currentType));
+
+    const renderAttachmentsList = () => {
+        const items = [
+            ...existingAttachments.map((a) => `
+                <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
+                    <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
+                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 truncate text-left text-text hover:text-mauve">${ui.esc(a.filename)}</button>
+                    <span class="font-mono text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
+                    ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-att-del="${ui.esc(a.id)}"` })}
+                </li>`),
+            ...pendingFiles.map((f, idx) => `
+                <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
+                    <i data-lucide="${f.type === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-blue"></i>
+                    <span class="min-w-0 flex-1 truncate text-text">${ui.esc(f.name)}</span>
+                    <span class="font-mono text-overlay1">${Math.max(1, Math.round(f.size / 1024))} KB</span>
+                    ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-pending-del="${idx}"` })}
+                </li>`),
+        ];
+        return items.length ? `<ul class="flex flex-col gap-1.5">${items.join('')}</ul>` : '';
+    };
+
+    const renderTagsChips = () => currentTags.map((t) => ui.chip(t, { mono: true, remove: 'tx-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('');
+
+    const categoryFieldHtml = () => ui.select({
+        name: 'tx-category',
+        value: currentCategory,
+        searchable: true,
+        options: catList(currentType).map((c) => ({ value: c, label: c, dot: catTone(c) })),
+    });
+
+    const m = ui.modal.open({
+        title: isEdit ? 'Edit transaction' : 'Add transaction',
+        icon: isEdit ? 'pencil' : 'plus',
+        size: 'md',
+        body: `<form id="tx-form" novalidate class="grid gap-4 pt-1 sm:grid-cols-2">
+            <div class="sm:col-span-2">${ui.segmented({ name: 'tx-type', value: currentType, full: true, options: [{ value: 'expense', label: 'Expense', icon: 'arrow-up-right' }, { value: 'income', label: 'Income', icon: 'arrow-down-left' }] })}</div>
+            <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'tx-name', value: tx?.name || '', placeholder: 'Coffee, Rent, Salary...', attrs: 'autofocus' }))}</div>
+            ${ui.field('Amount', ui.input({ name: 'tx-amount', value: tx ? String(tx.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
+            ${ui.field('Currency', ui.select({ name: 'tx-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
+            <div data-cat-wrap>${ui.field('Category', categoryFieldHtml())}</div>
+            ${ui.field('Date', ui.datePicker({ name: 'tx-date', value: currentDate }))}
+            <div class="sm:col-span-2">${ui.field('Tags', `<div data-tx-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${renderTagsChips()}<input name="tx-tag-input" data-tx-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
+            <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'tx-notes', value: tx?.notes || '', placeholder: 'Optional notes or receipt details', rows: 3 }))}</div>
+            <div class="sm:col-span-2 flex flex-col gap-2">
+                <span class="${ui.cls.label} px-1">Attachments</span>
+                ${ui.dropZone({ name: 'tx-files', title: 'Drop receipts or PDFs', hint: 'Images compressed automatically, PDFs up to 10 MB', accept: 'image/*,.pdf', multiple: true })}
+                <div data-att-list>${renderAttachmentsList()}</div>
+            </div>
+            ${isEdit && tx.recurringId ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'tx-scope', value: 'single', options: [
+                { value: 'single', label: 'Only this transaction', hint: 'Leaves other occurrences and the recurring rule unchanged' },
+                { value: 'future', label: 'This and all future transactions', hint: 'Updates this entry, newer occurrences, and the recurring rule' },
+                { value: 'all', label: 'All transactions', hint: 'Updates every linked occurrence and the recurring rule' },
+            ] }), { group: true })}</div>` : ''}
+        </form>`,
+        footer: `<div class="flex w-full flex-wrap items-center gap-2">
+            ${!isEdit ? `<div class="mr-auto">${ui.checkbox({ name: 'tx-add-more', label: 'Add more', checked: false })}</div>` : ''}
+            ${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}
+            ${ui.button(isEdit ? 'Save' : 'Add', { icon: isEdit ? 'check' : 'plus', variant: 'primary', type: 'submit', attrs: 'form="tx-form"' })}
+        </div>`,
+    });
+
+    const form = m.el.querySelector('#tx-form');
+    const attHost = m.el.querySelector('[data-att-list]');
+    const refreshAtts = () => {
+        attHost.innerHTML = renderAttachmentsList();
+        ui.icons(attHost);
+    };
+
+    const tagInput = m.el.querySelector('[data-tx-tag-input]');
+    tagInput.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const v = tagInput.value.trim();
+        if (!v || currentTags.some((t) => t.toLowerCase() === v.toLowerCase())) {
+            tagInput.value = '';
+            return;
+        }
+        currentTags.push(v);
+        tagInput.insertAdjacentHTML('beforebegin', ui.chip(v, { mono: true, remove: 'tx-tag-remove' }).replace('bg-surface0', 'bg-surface1'));
+        tagInput.value = '';
+        ui.icons(m.el.querySelector('[data-tx-tags]'));
+    });
+
+    ui.on('tx-tag-remove', (b) => {
+        const val = b.dataset.value;
+        currentTags = currentTags.filter((t) => t !== val);
+        b.closest('span').remove();
+    });
+
+    m.el.addEventListener('ui-change', async (e) => {
+        const { name, value } = e.detail;
+        if (name === 'tx-type') {
+            currentType = value;
+            const cats = catList(currentType);
+            if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
+            const wrap = m.el.querySelector('[data-cat-wrap]');
+            wrap.innerHTML = ui.field('Category', categoryFieldHtml());
+            ui.icons(wrap);
+        } else if (name === 'tx-currency') {
+            currentCurrency = value;
+        } else if (name === 'tx-category') {
+            currentCategory = value;
+        } else if (name === 'tx-date') {
+            currentDate = value || todayYMD();
+        } else if (name === 'tx-scope') {
+            editScope = value;
+        } else if (name === 'tx-add-more') {
+            addMore = value;
+        } else if (name === 'tx-files') {
+            ui.cursor.progress(true);
+            try {
+                for (const rawFile of value) {
+                    if (rawFile.type === 'application/pdf' && rawFile.size > 10 * 1024 * 1024) {
+                        ui.toast(`${rawFile.name} exceeds 10 MB PDF limit`, { tone: 'red', icon: 'alert-circle' });
+                        continue;
+                    }
+                    const file = await compressImageIfNeeded(rawFile);
+                    if (isEdit) {
+                        const fd = new FormData();
+                        fd.append('file', file);
+                        const att = await api.req(spaceUrl(`/transactions/${tx.id}/attachments`), { method: 'POST', body: fd });
+                        existingAttachments.push(att);
+                    } else {
+                        pendingFiles.push(file);
+                    }
+                }
+                refreshAtts();
+            } catch (err) {
+                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+            } finally {
+                ui.cursor.progress(false);
+            }
+        }
+    });
+
+    m.el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-close]')) {
+            m.close();
+            return;
+        }
+        const openBtn = e.target.closest('[data-att-open]');
+        if (openBtn) {
+            const url = spaceUrl(`/attachments/${openBtn.dataset.attOpen}`);
+            if (openBtn.dataset.attMime === 'application/pdf') {
+                window.open(url, '_blank', 'noopener');
+            } else {
+                openImageViewer(url, openBtn.dataset.attName);
+            }
+            return;
+        }
+        const delBtn = e.target.closest('[data-att-del]');
+        if (delBtn && isEdit) {
+            const attId = delBtn.dataset.attDel;
+            try {
+                await api.del(spaceUrl(`/transactions/${tx.id}/attachments/${attId}`));
+                existingAttachments = existingAttachments.filter((a) => a.id !== attId);
+                refreshAtts();
+                ui.toast('Attachment removed', { tone: 'neutral', icon: 'trash-2' });
+            } catch (err) {
+                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+            }
+            return;
+        }
+        const pendDel = e.target.closest('[data-pending-del]');
+        if (pendDel) {
+            pendingFiles.splice(Number(pendDel.dataset.pendingDel), 1);
+            refreshAtts();
+        }
+    });
+
+    m.el.addEventListener('input', (e) => {
+        if (e.target.getAttribute('aria-invalid') === 'true') ui.invalid(e.target);
+    });
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const nameEl = form.querySelector('[data-name="tx-name"]');
+        const amtEl = form.querySelector('[data-name="tx-amount"]');
+        const notesEl = form.querySelector('[data-name="tx-notes"]');
+        const nameVal = nameEl.value.trim();
+        const amtVal = parseAmount(amtEl.value);
+        if (!nameVal) return ui.invalid(nameEl, 'Name is required');
+        if (!Number.isFinite(amtVal) || amtVal <= 0) return ui.invalid(amtEl, 'Enter a positive amount');
+
+        const payload = {
+            type: currentType,
+            name: nameVal,
+            amount: amtVal,
+            currency: currentCurrency,
+            category: currentCategory || defaultCat(currentType),
+            tags: currentTags,
+            notes: notesEl.value.trim(),
+            date: buildTxTimestamp(currentDate),
+        };
+
+        try {
+            if (isEdit) {
+                await api.put(spaceUrl(`/transactions/${tx.id}?scope=${encodeURIComponent(editScope)}`), payload);
+                ui.toast('Transaction updated', { tone: 'green', icon: 'circle-check' });
+                m.close();
+            } else {
+                const created = await api.post(spaceUrl('/transactions'), payload);
+                for (const file of pendingFiles) {
+                    const fd = new FormData();
+                    fd.append('file', file);
+                    await api.req(spaceUrl(`/transactions/${created.id}/attachments`), { method: 'POST', body: fd });
+                }
+                ui.toast('Transaction added', { tone: 'green', icon: 'circle-check' });
+                if (addMore) {
+                    nameEl.value = '';
+                    amtEl.value = '';
+                    notesEl.value = '';
+                    currentTags = [];
+                    pendingFiles = [];
+                    m.el.querySelectorAll('[data-tx-tags] > span').forEach((s) => s.remove());
+                    refreshAtts();
+                    nameEl.focus();
+                } else {
+                    m.close();
+                }
+            }
+            onSaved ? onSaved() : app.refresh();
+        } catch (err) {
+            ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        }
+    });
+}
+
+function openTransactionDetail(tx) {
+    const atts = (tx.attachments || []).map((a) => `
+        <li class="flex items-center gap-3 rounded-2xl bg-surface0/50 px-3 py-2.5 text-sm">
+            <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
+            <span class="min-w-0 flex-1 truncate text-text">${ui.esc(a.filename)}</span>
+            <span class="font-mono text-xs text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
+            ${ui.button('Open', { size: 'sm', variant: 'secondary', attrs: `data-det-open="${ui.esc(a.id)}" data-det-mime="${ui.esc(a.mimeType)}" data-det-name="${ui.esc(a.filename)}"` })}
+        </li>`).join('');
+
+    const authorName = isSharedSpace() ? memberName(tx.userId) : '';
+    const m = ui.modal.open({
+        title: tx.name,
+        icon: tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right',
+        tone: tx.type === 'income' ? 'green' : 'red',
+        subtitle: authorName ? `${ui.esc(fmtLocalDateTime(tx.date))} · ${ui.esc(authorName)}` : ui.esc(fmtLocalDateTime(tx.date)),
+        size: 'md',
+        body: `<div class="flex flex-col gap-5 pt-1">
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface0/50 p-4">
+                <div><p class="text-xs text-overlay1">Amount</p><p class="mt-0.5 font-display text-2xl tabular-nums ${tx.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(tx.amount, tx.currency))}</p></div>
+                <div class="flex flex-wrap items-center gap-2">${authorName ? `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 py-1 pr-2.5 pl-1 text-xs font-medium text-text">${ui.avatar(authorName, authUI.userTone(authorName), 'size-5 text-[10px]')}${ui.esc(authorName)}</span>` : ''}${ui.chip(tx.category, { tone: catTone(tx.category) })}${tx.recurringId ? ui.chip('Recurring', { tone: 'mauve', icon: 'repeat' }) : ''}</div>
+            </div>
+            ${tx.tags?.length ? `<div><p class="${ui.cls.label} mb-2 px-1">Tags</p><div class="flex flex-wrap gap-1.5">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</div></div>` : ''}
+            ${tx.notes ? `<div><p class="${ui.cls.label} mb-2 px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></div>` : ''}
+            ${atts ? `<div><p class="${ui.cls.label} mb-2 px-1">Attachments</p><ul class="flex flex-col gap-2">${atts}</ul></div>` : ''}
+        </div>`,
+        footer: `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}`,
+    });
+
+    m.el.addEventListener('click', async (e) => {
+        const openBtn = e.target.closest('[data-det-open]');
+        if (openBtn) {
+            const url = spaceUrl(`/attachments/${openBtn.dataset.detOpen}`);
+            if (openBtn.dataset.detMime === 'application/pdf') window.open(url, '_blank', 'noopener');
+            else openImageViewer(url, openBtn.dataset.detName);
+            return;
+        }
+        if (e.target.closest('[data-det-edit]')) {
+            m.close();
+            openTransactionModal({ tx });
+            return;
+        }
+        if (e.target.closest('[data-det-delete]')) {
+            m.close();
+            const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This removes the transaction and any attached files.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
+            if (ok) {
+                await api.del(spaceUrl(`/transactions/${tx.id}`));
+                ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
+                app.refresh();
+            }
+        }
+    });
+}
+
+function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {}) {
+    const isResume = mode === 'resume';
+    const isEdit = mode === 'edit';
+    let currentType = rule ? rule.type : 'expense';
+    let currentCurrency = rule ? rule.currency : (state.currency || state.config.defaultCurrency);
+    let currentInterval = rule ? rule.interval : 'monthly';
+    let currentStart = isResume ? todayYMD() : (rule ? rule.startDate : todayYMD());
+    let currentEnd = rule?.endDate || '';
+    let currentTags = rule ? [...(rule.tags || [])] : [];
+    const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
+    const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
+    let currentCategory = rule ? rule.category : (catList(currentType)[0] || defaultCat(currentType));
+
+    const catField = () => ui.select({
+        name: 'rec-category',
+        value: currentCategory,
+        searchable: true,
+        options: catList(currentType).map((c) => ({ value: c, label: c, dot: catTone(c) })),
+    });
+
+    const m = ui.modal.open({
+        title: isResume ? 'Resume recurring rule' : isEdit ? 'Edit recurring rule' : 'New recurring rule',
+        icon: isResume ? 'play' : 'repeat',
+        size: 'md',
+        body: `<form id="rec-form" novalidate class="grid gap-4 pt-1 sm:grid-cols-2">
+            <div class="sm:col-span-2">${ui.segmented({ name: 'rec-type', value: currentType, full: true, options: [{ value: 'expense', label: 'Expense', icon: 'arrow-up-right' }, { value: 'income', label: 'Income', icon: 'arrow-down-left' }] })}</div>
+            <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'rec-name', value: rule?.name || '', placeholder: 'Rent, Netflix, Paycheck...', attrs: 'autofocus' }))}</div>
+            ${ui.field('Amount', ui.input({ name: 'rec-amount', value: rule ? String(rule.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
+            ${ui.field('Currency', ui.select({ name: 'rec-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
+            <div data-rec-cat>${ui.field('Category', catField())}</div>
+            ${ui.field('Interval', ui.select({ name: 'rec-interval', value: currentInterval, options: [
+                { value: 'daily', label: 'Daily' },
+                { value: 'custom_days', label: 'Every N days' },
+                { value: 'weekly', label: 'Weekly' },
+                { value: 'monthly', label: 'Monthly' },
+                { value: 'quarterly', label: 'Quarterly' },
+                { value: 'yearly', label: 'Yearly' },
+            ] }))}
+            <div data-rec-days class="${currentInterval === 'custom_days' ? '' : 'hidden'} sm:col-span-2">${ui.field('Repeat every (days)', ui.number({ name: 'rec-days', value: rule?.intervalDays || 14, min: 1, max: 365, unit: 'days' }))}</div>
+            ${ui.field(isResume ? 'New start date' : 'Start date', ui.datePicker({ name: 'rec-start', value: currentStart }))}
+            ${ui.field('End date (optional)', ui.datePicker({ name: 'rec-end', value: currentEnd, placeholder: 'Indefinite' }))}
+            <div class="sm:col-span-2">${ui.field('Tags', `<div data-rec-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${currentTags.map((t) => ui.chip(t, { mono: true, remove: 'rec-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('')}<input name="rec-tag-input" data-rec-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
+            <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'rec-notes', value: rule?.notes || '', placeholder: 'Optional notes', rows: 2 }))}</div>
+        </form>`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button(isResume ? 'Resume' : isEdit ? 'Save' : 'Create', { icon: isResume ? 'play' : 'check', variant: 'primary', type: 'submit', attrs: 'form="rec-form"' })}`,
+    });
+
+    const form = m.el.querySelector('#rec-form');
+    const tagInput = m.el.querySelector('[data-rec-tag-input]');
+    tagInput.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const v = tagInput.value.trim();
+        if (!v || currentTags.some((t) => t.toLowerCase() === v.toLowerCase())) { tagInput.value = ''; return; }
+        currentTags.push(v);
+        tagInput.insertAdjacentHTML('beforebegin', ui.chip(v, { mono: true, remove: 'rec-tag-remove' }).replace('bg-surface0', 'bg-surface1'));
+        tagInput.value = '';
+        ui.icons(m.el.querySelector('[data-rec-tags]'));
+    });
+    ui.on('rec-tag-remove', (b) => {
+        currentTags = currentTags.filter((t) => t !== b.dataset.value);
+        b.closest('span').remove();
+    });
+
+    m.el.addEventListener('ui-change', (e) => {
+        const { name, value } = e.detail;
+        if (name === 'rec-type') {
+            currentType = value;
+            const cats = catList(currentType);
+            if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
+            const wrap = m.el.querySelector('[data-rec-cat]');
+            wrap.innerHTML = ui.field('Category', catField());
+            ui.icons(wrap);
+        } else if (name === 'rec-currency') currentCurrency = value;
+        else if (name === 'rec-category') currentCategory = value;
+        else if (name === 'rec-interval') {
+            currentInterval = value;
+            m.el.querySelector('[data-rec-days]').classList.toggle('hidden', value !== 'custom_days');
+        } else if (name === 'rec-start') currentStart = value || todayYMD();
+        else if (name === 'rec-end') currentEnd = value;
+    });
+    m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
+    m.el.addEventListener('input', (e) => { if (e.target.getAttribute('aria-invalid') === 'true') ui.invalid(e.target); });
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const nameEl = form.querySelector('[data-name="rec-name"]');
+        const amtEl = form.querySelector('[data-name="rec-amount"]');
+        const daysEl = form.querySelector('[data-name="rec-days"]');
+        const notesEl = form.querySelector('[data-name="rec-notes"]');
+        const nameVal = nameEl.value.trim();
+        const amtVal = parseAmount(amtEl.value);
+        if (!nameVal) return ui.invalid(nameEl, 'Name is required');
+        if (!Number.isFinite(amtVal) || amtVal <= 0) return ui.invalid(amtEl, 'Enter a positive amount');
+
+        const payload = {
+            name: nameVal,
+            type: currentType,
+            amount: amtVal,
+            currency: currentCurrency,
+            category: currentCategory || defaultCat(currentType),
+            tags: currentTags,
+            notes: notesEl.value.trim(),
+            startDate: currentStart,
+            endDate: currentEnd,
+            interval: currentInterval,
+            intervalDays: currentInterval === 'custom_days' ? Math.max(1, Number(daysEl.value) || 1) : 0,
+            active: isEdit ? rule.active : true,
+            timezoneOffsetMin: tzOffset(),
+        };
+        const q = `?today=${encodeURIComponent(todayYMD())}`;
+        try {
+            if (isResume) {
+                await api.post(spaceUrl(`/recurring/${rule.id}/resume${q}`), payload);
+                ui.toast('Recurring rule resumed', { tone: 'green', icon: 'play' });
+            } else if (isEdit) {
+                await api.put(spaceUrl(`/recurring/${rule.id}${q}`), payload);
+                ui.toast('Recurring rule saved', { tone: 'green', icon: 'circle-check' });
+            } else {
+                await api.post(spaceUrl(`/recurring${q}`), payload);
+                ui.toast('Recurring rule created', { tone: 'green', icon: 'circle-check' });
+            }
+            m.close();
+            onSaved ? onSaved() : app.refresh();
+        } catch (err) {
+            ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        }
+    });
+}
+
+function openImportModal() {
+    let parsedHeaders = [];
+    let parsedRows = [];
+    let jsonTransactions = null;
+    let preset = 'expenseowl';
+    let skipDuplicates = true;
+    let mapping = { date: '', name: '', amount: '', type: '', category: '', currency: '', tags: '', notes: '' };
+
+    const PRESETS = {
+        expenseowl: { label: 'ExpenseOwl CSV', map: { date: 'date', name: 'name', amount: 'amount', type: 'type', category: 'category', currency: 'currency', tags: 'tags', notes: 'notes' } },
+        actual: { label: 'Actual Budget', map: { date: 'Date', name: 'Payee', amount: 'Amount', type: '', category: 'Category', currency: '', tags: '', notes: 'Notes' } },
+        firefly: { label: 'Firefly III', map: { date: 'date', name: 'description', amount: 'amount', type: 'type', category: 'category_name', currency: 'currency_code', tags: 'tags', notes: 'notes' } },
+        ynab: { label: 'YNAB', map: { date: 'Date', name: 'Payee', amount: 'Outflow', type: '', category: 'Category', currency: '', tags: '', notes: 'Memo' } },
+        mint: { label: 'Mint', map: { date: 'Date', name: 'Description', amount: 'Amount', type: 'Transaction Type', category: 'Category', currency: '', tags: 'Labels', notes: 'Notes' } },
+        custom: { label: 'Custom CSV', map: {} },
+    };
+
+    const autoMap = (presetKey) => {
+        const p = PRESETS[presetKey]?.map || {};
+        const lower = new Map(parsedHeaders.map((h) => [h.toLowerCase().trim(), h]));
+        for (const field of Object.keys(mapping)) {
+            const target = (p[field] || '').toLowerCase();
+            mapping[field] = (target && lower.get(target)) || lower.get(field) || '';
+        }
+    };
+
+    const parseFlexDate = (raw) => {
+        const s = String(raw || '').trim();
+        if (!s) return new Date().toISOString();
+        const dmy = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+        if (dmy) return buildTxTimestamp(`${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`);
+        const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (ymd) return buildTxTimestamp(s);
+        const parsed = new Date(s);
+        return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+    };
+
+    const buildMappedTransactions = () => {
+        if (jsonTransactions) return jsonTransactions;
+        const idx = (col) => (col ? parsedHeaders.indexOf(col) : -1);
+        const iDate = idx(mapping.date);
+        const iName = idx(mapping.name);
+        const iAmt = idx(mapping.amount);
+        const iType = idx(mapping.type);
+        const iCat = idx(mapping.category);
+        const iCur = idx(mapping.currency);
+        const iTags = idx(mapping.tags);
+        const iNotes = idx(mapping.notes);
+        const iInflow = preset === 'ynab' ? parsedHeaders.findIndex((h) => h.toLowerCase() === 'inflow') : -1;
+
+        return parsedRows.map((row) => {
+            let rawAmt = iAmt >= 0 ? String(row[iAmt] || '').trim() : '';
+            let rawType = iType >= 0 ? String(row[iType] || '').trim().toLowerCase() : '';
+            let isIncome = rawType.includes('income') || rawType.includes('credit') || rawType.includes('deposit');
+            if (preset === 'ynab' && iInflow >= 0) {
+                const inf = parseAmount(row[iInflow]);
+                if (Number.isFinite(inf) && inf > 0) {
+                    rawAmt = row[iInflow];
+                    isIncome = true;
+                }
+            }
+            if (!rawType && rawAmt.startsWith('+')) isIncome = true;
+            if (preset === 'actual' && !rawAmt.startsWith('-') && parseAmount(rawAmt) > 0) isIncome = true;
+            const amount = parseAmount(rawAmt);
+            const tagsRaw = iTags >= 0 ? String(row[iTags] || '') : '';
+            return {
+                date: parseFlexDate(iDate >= 0 ? row[iDate] : ''),
+                name: (iName >= 0 ? String(row[iName] || '').trim() : '') || 'Imported',
+                amount,
+                type: isIncome ? 'income' : 'expense',
+                category: iCat >= 0 ? String(row[iCat] || '').trim() : '',
+                currency: iCur >= 0 ? String(row[iCur] || '').trim().toUpperCase() : state.config.defaultCurrency,
+                tags: tagsRaw ? tagsRaw.split(/[;,]/).map((t) => t.trim()).filter(Boolean) : [],
+                notes: iNotes >= 0 ? String(row[iNotes] || '').trim() : '',
+            };
+        }).filter((t) => Number.isFinite(t.amount) && t.amount > 0);
+    };
+
+    const m = ui.modal.open({
+        title: 'Guided import',
+        icon: 'file-up',
+        size: 'lg',
+        body: `<div class="flex flex-col gap-4 pt-1">
+            ${ui.dropZone({ name: 'imp-file', title: 'Drop a CSV or JSON export', hint: 'Supports ExpenseOwl, Actual Budget, Firefly III, YNAB, Mint, or custom CSV', accept: '.csv,.json' })}
+            <div data-imp-config class="hidden flex-col gap-4"></div>
+        </div>`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', disabled: true, attrs: 'data-imp-go' })}`,
+    });
+
+    const cfgHost = m.el.querySelector('[data-imp-config]');
+    const goBtn = m.el.querySelector('[data-imp-go]');
+
+    const renderConfig = () => {
+        cfgHost.classList.remove('hidden');
+        cfgHost.classList.add('flex');
+        if (jsonTransactions) {
+            goBtn.disabled = jsonTransactions.length === 0;
+            cfgHost.innerHTML = `
+                ${ui.banner({ tone: 'green', icon: 'file-check', title: `JSON export ready (${jsonTransactions.length} transactions)`, body: 'Records will be validated against your currency catalog and saved.' })}
+                ${ui.switch({ name: 'imp-skip', label: 'Skip duplicate transactions', hint: 'Matches date, type, amount, currency, and name', checked: skipDuplicates })}`;
+            ui.icons(cfgHost);
+            return;
+        }
+        const colOpts = [{ value: '', label: 'None' }, ...parsedHeaders.map((h) => ({ value: h, label: h }))];
+        const preview = buildMappedTransactions().slice(0, 8);
+        goBtn.disabled = preview.length === 0;
+        const fields = [
+            ['date', 'Date'],
+            ['name', 'Name / Payee'],
+            ['amount', 'Amount'],
+            ['type', 'Type'],
+            ['category', 'Category'],
+            ['currency', 'Currency'],
+            ['tags', 'Tags'],
+            ['notes', 'Notes'],
+        ];
+        cfgHost.innerHTML = `
+            <div class="grid gap-3 sm:grid-cols-2">
+                ${ui.field('Preset', ui.select({ name: 'imp-preset', value: preset, options: Object.entries(PRESETS).map(([k, v]) => ({ value: k, label: v.label })) }))}
+                <div class="flex items-end">${ui.switch({ name: 'imp-skip', label: 'Skip duplicates', checked: skipDuplicates })}</div>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-4">
+                ${fields.map(([k, label]) => ui.field(label, ui.select({ name: `imp-map-${k}`, value: mapping[k], options: colOpts }))).join('')}
+            </div>
+            <div>
+                <p class="${ui.cls.label} mb-2 px-1">Preview (${buildMappedTransactions().length} valid rows)</p>
+                <div class="max-h-56 overflow-auto rounded-2xl bg-base p-2" data-scroll="lane">
+                    <table class="w-full border-separate border-spacing-0 text-xs">
+                        <thead class="sticky top-0 bg-base text-left text-overlay1"><tr><th class="px-2 pb-2">Date</th><th class="px-2 pb-2">Name</th><th class="px-2 pb-2">Category</th><th class="px-2 pb-2 text-right">Amount</th></tr></thead>
+                        <tbody>${preview.map((t) => `<tr class="hover:bg-surface0/50"><td class="px-2 py-1.5 font-mono text-overlay1">${fmtLocalDate(t.date)}</td><td class="px-2 py-1.5 text-text">${ui.esc(t.name)}</td><td class="px-2 py-1.5">${ui.esc(t.category || (t.type === 'income' ? 'Other Income' : 'Uncategorized'))}</td><td class="px-2 py-1.5 text-right font-mono tabular-nums ${t.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(t.amount, t.currency))}</td></tr>`).join('')}</tbody>
+                    </table>
+                </div>
+            </div>`;
+        ui.icons(cfgHost);
+    };
+
+    m.el.addEventListener('ui-change', async (e) => {
+        const { name, value } = e.detail;
+        if (name === 'imp-file') {
+            const file = value[0];
+            if (!file) return;
+            const text = await file.text();
+            if (file.name.toLowerCase().endsWith('.json')) {
+                try {
+                    const parsed = JSON.parse(text);
+                    jsonTransactions = Array.isArray(parsed) ? parsed : (parsed.transactions || []);
+                    parsedHeaders = [];
+                    parsedRows = [];
+                    renderConfig();
+                } catch {
+                    ui.toast('Invalid JSON file', { tone: 'red', icon: 'alert-circle' });
+                }
+            } else {
+                const rows = ui.csv.parse(text);
+                if (rows.length < 2) {
+                    ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'alert-circle' });
+                    return;
+                }
+                jsonTransactions = null;
+                parsedHeaders = rows[0].map((h) => h.trim());
+                parsedRows = rows.slice(1);
+                autoMap(preset);
+                renderConfig();
+            }
+        } else if (name === 'imp-preset') {
+            preset = value;
+            autoMap(preset);
+            renderConfig();
+        } else if (name === 'imp-skip') {
+            skipDuplicates = value;
+        } else if (name.startsWith('imp-map-')) {
+            mapping[name.slice(8)] = value;
+            renderConfig();
+        }
+    });
+
+    m.el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-close]')) return m.close();
+        if (e.target.closest('[data-imp-go]') && !goBtn.disabled) {
+            const transactions = buildMappedTransactions();
+            if (!transactions.length) return;
+            goBtn.disabled = true;
+            try {
+                const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates });
+                m.close();
+                ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { tone: 'green', icon: 'circle-check', timeout: 5000 });
+                app.refresh();
+            } catch (err) {
+                goBtn.disabled = false;
+                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+            }
+        }
+    });
+}
+
+const pages = {
+    ...authUI.pages,
+    overview: {
+        nav: ['Overview', 'layout-dashboard'],
+        render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Overview</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
+            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                <div class="mb-5 flex flex-wrap items-center gap-3">
+                    <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
+                    <span data-cycle-host class="max-lg:order-last max-lg:w-full"></span>
+                    <div class="flex items-center gap-2 lg:ml-auto">
+                        <span data-cur-host></span>
+                        ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
+                    </div>
+                </div>
+                <div data-overview-body class="flex flex-col gap-4"></div>
+            </div>`;
+        },
+        async mount(el) {
+            if (!state.spaceId) return;
+            if (!state.cycle) await loadCycle();
+            el.querySelector('[data-cycle-host]').innerHTML = cycleBar(state.cycle);
+            ui.icons(el);
+
+            const params = new URLSearchParams({
+                start: state.cycle.startDate,
+                end: state.cycle.endDate,
+                currency: state.currency || state.config.defaultCurrency,
+                today: todayYMD(),
+                tzOffset: String(tzOffset()),
+            });
+            const data = await api.get(spaceUrl(`/transactions?${params}`));
+            state.currency = data.currency;
+
+            const curHost = el.querySelector('[data-cur-host]');
+            curHost.innerHTML = ui.select({ name: 'ov-currency', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+            ui.icons(curHost);
+
+            el.addEventListener('ui-change', (e) => {
+                if (e.detail.name === 'ov-currency') {
+                    state.currency = e.detail.value;
+                    app.refresh();
+                }
+            });
+
+            const body = el.querySelector('[data-overview-body]');
+            const netTone = data.netBalance >= 0 ? 'green' : 'red';
+            const statsHtml = `<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalIncome, data.currency))}</p></div></div>
+                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalExpense, data.currency))}</p></div></div>
+                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('wallet', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Balance</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(data.netBalance), data.currency))}</p></div></div>
+                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('receipt-text', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Transactions</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${data.transactions.length}</p></div></div>
+            </div>`;
+
+            const expByCat = new Map();
+            for (const tx of data.transactions) {
+                if (tx.type !== 'expense') continue;
+                expByCat.set(tx.category, (expByCat.get(tx.category) || 0) + tx.amount);
+            }
+            const catEntries = [...expByCat.entries()].sort((a, b) => b[1] - a[1]);
+
+            const recent = data.transactions.slice(0, 10);
+            const recentHtml = recent.length
+                ? `<ul class="flex flex-col gap-1">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
+                    ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
+                    <span class="min-w-0 flex-1">
+                        <span class="flex items-center gap-1.5">
+                            ${userAvatar(tx.userId, 'size-5 text-[10px]')}
+                            <span class="truncate text-sm font-medium text-text">${ui.esc(tx.name)}</span>
+                            ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
+                            ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
+                            ${tx.notes ? '<i data-lucide="sticky-note" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
+                        </span>
+                        <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
+                    </span>
+                    <span class="shrink-0 text-right">${renderAmount(tx)}</span>
+                </button></li>`).join('')}</ul>`
+                : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }) });
+
+            const breakdownHtml = catEntries.length
+                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr]">
+                    <div class="relative mx-auto h-52 w-52"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
+                    <ul class="flex flex-col gap-1">${catEntries.map(([cat, total]) => {
+                        const pct = data.totalExpense > 0 ? (total / data.totalExpense) * 100 : 0;
+                        const tone = catTone(cat);
+                        return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50">
+                            ${ui.dot(tone)}
+                            <span class="min-w-0 flex-1 truncate text-sm text-text">${ui.esc(cat)}</span>
+                            <span class="font-mono text-xs text-overlay1 tabular-nums">${pct.toFixed(1)}%</span>
+                            <span class="font-mono text-sm font-medium text-text tabular-nums">${ui.esc(fmtMoney(total, data.currency))}</span>
+                        </button></li>`;
+                    }).join('')}</ul>
+                </div>`
+                : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.' });
+
+            body.innerHTML = `${statsHtml}
+                <div class="grid items-start gap-4 lg:grid-cols-12">
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7">
+                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Expense Breakdown</h2><span class="text-xs text-overlay1">${ui.esc(data.currency)}</span></header>
+                        ${breakdownHtml}
+                    </section>
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5">
+                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-mauve hover:underline">View all</a></header>
+                        ${recentHtml}
+                    </section>
+                </div>`;
+            ui.icons(body);
+
+            if (catEntries.length) {
+                const canvas = body.querySelector('[data-ov-chart]');
+                destroyCharts();
+                state.charts.push(new Chart(canvas, {
+                    type: 'doughnut',
+                    data: {
+                        labels: catEntries.map(([c]) => c),
+                        datasets: [{
+                            data: catEntries.map(([, v]) => v),
+                            backgroundColor: catEntries.map(([c]) => ctpChart(catTone(c))),
+                            borderColor: ctp('mantle'),
+                            borderWidth: 3,
+                            hoverOffset: 4,
+                        }],
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '66%',
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: ctp('crust'),
+                                titleColor: ctp('text'),
+                                bodyColor: ctp('subtext1'),
+                                borderColor: ctp('surface1'),
+                                borderWidth: 1,
+                                callbacks: { label: (ctx) => ` ${fmtMoney(ctx.raw, data.currency)}` },
+                            },
+                        },
+                    },
+                }));
+            }
+
+            body.addEventListener('click', (e) => {
+                const txBtn = e.target.closest('[data-ov-tx]');
+                if (txBtn) {
+                    const tx = data.transactions.find((t) => t.id === txBtn.dataset.ovTx);
+                    if (tx) openTransactionDetail(tx);
+                    return;
+                }
+                const catBtn = e.target.closest('[data-ov-cat]');
+                if (catBtn) {
+                    state.txView.category = catBtn.dataset.ovCat;
+                    state.txView.allDates = false;
+                    location.hash = '#/transactions';
+                }
+            });
+        },
+        leave() { destroyCharts(); },
+        theme() { app.refresh(); },
+    },
+
+    transactions: {
+        nav: ['Transactions', 'receipt-text'],
+        away: null,
+        render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Transactions</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
+            return `<div class="flex h-full min-h-0 flex-col gap-4">
+                <div class="flex shrink-0 flex-wrap items-center gap-3">
+                    <h1 class="font-display text-2xl text-text max-lg:mr-auto">Transactions</h1>
+                    <span data-tx-cycle class="max-lg:order-last max-lg:w-full"></span>
+                    <div class="flex items-center gap-2 lg:ml-auto">
+                        <span data-tx-cur></span>
+                        ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
+                    </div>
+                </div>
+                <section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
+                    <div data-tx-toolbar class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 pb-3"></div>
+                    <div data-tx-bulk class="hidden shrink-0 items-center gap-2 px-4 pb-3"></div>
+                    <div data-tx-table-host class="relative flex min-h-0 flex-1 flex-col px-2 pb-2"></div>
+                </section>
+            </div>`;
+        },
+        async mount(el) {
+            if (!state.spaceId) return;
+            this.away = new AbortController();
+            if (!state.cycle) await loadCycle();
+            const tv = state.txView;
+
+            const renderHeader = () => {
+                const cycleHost = el.querySelector('[data-tx-cycle]');
+                cycleHost.innerHTML = `<div class="flex flex-wrap items-center gap-2">
+                    ${tv.allDates ? '' : cycleBar(state.cycle)}
+                    ${ui.segmented({ name: 'tx-range', value: tv.allDates ? 'all' : 'cycle', ground: true, options: [{ value: 'cycle', label: 'Cycle' }, { value: 'all', label: 'All Dates' }] })}
+                </div>`;
+                ui.icons(cycleHost);
+            };
+
+            let lastData = null;
+            const fetchAndDraw = async () => {
+                renderHeader();
+                const params = new URLSearchParams({
+                    currency: state.currency || state.config.defaultCurrency,
+                    type: tv.type,
+                    category: tv.category,
+                    tag: tv.tag,
+                    user: tv.user,
+                    q: tv.search,
+                    sortBy: tv.sortBy,
+                    sortDir: tv.sortDir,
+                    today: todayYMD(),
+                    tzOffset: String(tzOffset()),
+                });
+                if (!tv.allDates && state.cycle) {
+                    params.set('start', state.cycle.startDate);
+                    params.set('end', state.cycle.endDate);
+                }
+                const data = await api.get(spaceUrl(`/transactions?${params}`));
+                lastData = data;
+                state.currency = data.currency;
+                tv.items = data.transactions;
+
+                const curHost = el.querySelector('[data-tx-cur]');
+                curHost.innerHTML = ui.select({ name: 'tx-currency-filter', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+                ui.icons(curHost);
+
+                drawToolbar(data);
+                drawTable(data);
+                drawBulk();
+            };
+
+            const drawToolbar = (data) => {
+                const tb = el.querySelector('[data-tx-toolbar]');
+                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
+                const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.user || tv.search;
+                const sortVal = `${tv.sortBy}:${tv.sortDir}`;
+                const members = currentSpace()?.members || [];
+                tb.innerHTML = `
+                    <div class="min-w-56 flex-1">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div>
+                    ${ui.tonePills({ name: 'tx-type-filter', value: tv.type, options: [
+                        { value: 'all', label: 'All' },
+                        { value: 'expense', label: 'Expenses', tone: 'red' },
+                        { value: 'income', label: 'Income', tone: 'green' },
+                    ] })}
+                    ${ui.select({ name: 'tx-cat-filter', value: tv.category, pill: true, size: 'sm', searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...allCats.map((c) => ({ value: c, label: c, dot: catTone(c) }))] })}
+                    ${data.availableTags.length ? ui.select({ name: 'tx-tag-filter', value: tv.tag, pill: true, size: 'sm', searchable: true, icon: 'tag', placeholder: 'Tag', options: [{ value: '', label: 'All tags' }, ...data.availableTags.map((t) => ({ value: t, label: t }))] }) : ''}
+                    ${members.length > 1 ? ui.select({ name: 'tx-user-filter', value: tv.user, pill: true, size: 'sm', icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))] }) : ''}
+                    ${ui.select({ name: 'tx-sort', value: sortVal, pill: true, size: 'sm', icon: 'arrow-down-up', options: [
+                        { value: 'date:desc', label: 'Newest first' },
+                        { value: 'date:asc', label: 'Oldest first' },
+                        { value: 'amount:desc', label: 'Highest amount' },
+                        { value: 'amount:asc', label: 'Lowest amount' },
+                    ] })}
+                    ${hasFilter ? ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' }) : ''}`;
+                ui.icons(tb);
+            };
+
+            const drawBulk = () => {
+                const host = el.querySelector('[data-tx-bulk]');
+                const count = tv.selected.size;
+                if (!count) {
+                    host.classList.add('hidden');
+                    host.classList.remove('flex');
+                    host.innerHTML = '';
+                    return;
+                }
+                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
+                host.classList.remove('hidden');
+                host.classList.add('flex');
+                host.innerHTML = `<div class="flex w-full flex-wrap items-center gap-2 rounded-2xl bg-surface0/50 px-3 py-2">
+                    ${ui.chip(`${count} selected`, { tone: 'mauve' })}
+                    ${ui.select({ name: 'bulk-cat', value: '', pill: true, size: 'sm', searchable: true, icon: 'folder-pen', placeholder: 'Set category', options: allCats.map((c) => ({ value: c, label: c, dot: catTone(c) })) })}
+                    ${ui.button('Delete selected', { variant: 'danger', size: 'sm', icon: 'trash-2', action: 'tx-bulk-delete' })}
+                    <span class="ml-auto">${ui.button('Cancel', { variant: 'ghost', size: 'sm', action: 'tx-bulk-clear' })}</span>
+                </div>`;
+                ui.icons(host);
+            };
+
+            const drawTable = (data) => {
+                const host = el.querySelector('[data-tx-table-host]');
+                if (!data.transactions.length) {
+                    host.innerHTML = ui.empty({ icon: 'receipt-text', title: 'No transactions found', hint: 'Try adjusting your filters or add a new transaction.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }) });
+                    ui.icons(host);
+                    return;
+                }
+                const th = 'px-3 pb-2 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
+                const allChecked = data.transactions.every((t) => tv.selected.has(t.id));
+                host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
+                    <thead class="sticky top-0 z-10 bg-mantle"><tr>
+                        <th class="${th} w-10"><button type="button" data-tx-check-all aria-label="Select all" class="grid size-5 place-items-center rounded-lg ${allChecked ? 'bg-mauve text-crust' : 'bg-surface1'}">${allChecked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</button></th>
+                        <th class="${th} w-full">Transaction</th>
+                        <th class="${th} max-sm:hidden">Category</th>
+                        <th class="${th} max-md:hidden">Date</th>
+                        <th class="${th} text-right">Amount</th>
+                        <th class="${th} w-10"></th>
+                    </tr></thead>
+                    <tbody>${data.transactions.map((tx) => {
+                        const checked = tv.selected.has(tx.id);
+                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="group transition-colors hover:bg-surface0/50 data-[menu=open]:bg-surface0 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0/50' : ''}">
+                            <td class="px-3 py-2.5"><button type="button" data-tx-check="${ui.esc(tx.id)}" aria-label="Select ${ui.esc(tx.name)}" class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</button></td>
+                            <td class="px-3 py-2.5">
+                                <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
+                                    <span class="flex items-center gap-1.5">
+                                        ${userAvatar(tx.userId, 'size-5 text-[10px]')}
+                                        <span class="font-medium text-text">${ui.esc(tx.name)}</span>
+                                        ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
+                                        ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
+                                    </span>
+                                    ${tx.notes ? `<span class="mt-0.5 block max-w-md truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
+                                    ${tx.tags?.length ? `<span class="mt-1 flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : ''}
+                                </button>
+                            </td>
+                            <td class="px-3 py-2.5 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
+                            <td class="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
+                            <td class="px-3 py-2.5 text-right whitespace-nowrap">${renderAmount(tx)}</td>
+                            <td class="px-1 py-1 text-right"><span class="${ui.cls.reveal}">${ui.iconButton('ellipsis', { tip: 'Actions', size: 'sm', attrs: `data-tx-menu="${ui.esc(tx.id)}"` })}</span></td>
+                        </tr>`;
+                    }).join('')}</tbody>
+                </table></div>
+                <footer class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-2 text-xs text-overlay1">
+                    <span>${data.transactions.length} transaction${data.transactions.length === 1 ? '' : 's'}</span>
+                    <span class="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                        <span class="text-green">In ${ui.esc(fmtMoney(data.totalIncome, data.currency))}</span>
+                        <span class="text-red">Out ${ui.esc(fmtMoney(data.totalExpense, data.currency))}</span>
+                        <span class="${data.netBalance >= 0 ? 'text-green' : 'text-red'}">Net ${ui.esc(fmtMoney(Math.abs(data.netBalance), data.currency))}</span>
+                    </span>
+                </footer>`;
+                ui.icons(host);
+            };
+
+            const rowMenuItems = (tx) => [
+                { icon: 'eye', label: 'Details', onSelect: () => openTransactionDetail(tx) },
+                { icon: 'pencil', label: 'Edit', onSelect: () => openTransactionModal({ tx }) },
+                { icon: 'copy', label: 'Duplicate', onSelect: async () => {
+                    await api.post(spaceUrl('/transactions'), { type: tx.type, amount: tx.amount, currency: tx.currency, name: tx.name, category: tx.category, tags: tx.tags, notes: tx.notes, date: buildTxTimestamp(todayYMD()) });
+                    ui.toast('Transaction duplicated', { tone: 'green', icon: 'copy' });
+                    fetchAndDraw();
+                } },
+                '-',
+                { icon: 'trash-2', label: 'Delete', danger: true, onSelect: async () => {
+                    const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This permanently deletes the transaction and its attachments.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
+                    if (ok) {
+                        await api.del(spaceUrl(`/transactions/${tx.id}`));
+                        tv.selected.delete(tx.id);
+                        ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
+                        fetchAndDraw();
+                    }
+                } },
+            ];
+
+            ui.contextMenu(el, 'tbody [data-tx-row]', (tr) => {
+                const tx = tv.items.find((t) => t.id === tr.dataset.txRow);
+                return tx ? rowMenuItems(tx) : null;
+            }, { signal: this.away.signal });
+
+            let searchTimer;
+            el.addEventListener('ui-change', async (e) => {
+                const { name, value } = e.detail;
+                if (name === 'tx-range') { tv.allDates = value === 'all'; fetchAndDraw(); }
+                else if (name === 'tx-currency-filter') { state.currency = value; fetchAndDraw(); }
+                else if (name === 'tx-type-filter') { tv.type = value; fetchAndDraw(); }
+                else if (name === 'tx-cat-filter') { tv.category = value; fetchAndDraw(); }
+                else if (name === 'tx-tag-filter') { tv.tag = value; fetchAndDraw(); }
+                else if (name === 'tx-user-filter') { tv.user = value; fetchAndDraw(); }
+                else if (name === 'tx-sort') { const [by, dir] = value.split(':'); tv.sortBy = by; tv.sortDir = dir; fetchAndDraw(); }
+                else if (name === 'tx-search') {
+                    tv.search = value;
+                    clearTimeout(searchTimer);
+                    searchTimer = setTimeout(() => fetchAndDraw(), 180);
+                } else if (name === 'bulk-cat' && value) {
+                    const ids = [...tv.selected];
+                    await api.post(spaceUrl('/transactions/bulk/category'), { ids, category: value });
+                    tv.selected.clear();
+                    ui.toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'}`, { tone: 'green', icon: 'circle-check' });
+                    fetchAndDraw();
+                }
+            });
+
+            el.addEventListener('click', (e) => {
+                const menuBtn = e.target.closest('[data-tx-menu]');
+                if (menuBtn) {
+                    const tx = tv.items.find((t) => t.id === menuBtn.dataset.txMenu);
+                    if (tx) ui.menu(menuBtn, rowMenuItems(tx));
+                    return;
+                }
+                const openBtn = e.target.closest('[data-tx-open]');
+                if (openBtn) {
+                    const tx = tv.items.find((t) => t.id === openBtn.dataset.txOpen);
+                    if (tx) openTransactionDetail(tx);
+                    return;
+                }
+                const chk = e.target.closest('[data-tx-check]');
+                if (chk) {
+                    const id = chk.dataset.txCheck;
+                    if (tv.selected.has(id)) tv.selected.delete(id);
+                    else tv.selected.add(id);
+                    if (lastData) drawTable(lastData);
+                    drawBulk();
+                    return;
+                }
+                if (e.target.closest('[data-tx-check-all]') && lastData) {
+                    const allChecked = lastData.transactions.every((t) => tv.selected.has(t.id));
+                    if (allChecked) lastData.transactions.forEach((t) => tv.selected.delete(t.id));
+                    else lastData.transactions.forEach((t) => tv.selected.add(t.id));
+                    drawTable(lastData);
+                    drawBulk();
+                }
+            });
+
+            ui.on('tx-filter-cat', (b) => { tv.category = b.dataset.cat; fetchAndDraw(); });
+            ui.on('tx-clear-filters', () => { tv.type = 'all'; tv.category = ''; tv.tag = ''; tv.user = ''; tv.search = ''; fetchAndDraw(); });
+            ui.on('tx-bulk-clear', () => { tv.selected.clear(); if (lastData) drawTable(lastData); drawBulk(); });
+            ui.on('tx-bulk-delete', async () => {
+                const ids = [...tv.selected];
+                const { ok } = await ui.confirm({ title: `Delete ${ids.length} transactions?`, message: 'All selected transactions and their attachments will be deleted.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
+                if (ok) {
+                    await api.post(spaceUrl('/transactions/bulk/delete'), { ids });
+                    tv.selected.clear();
+                    ui.toast(`Deleted ${ids.length} transactions`, { tone: 'red', icon: 'trash-2' });
+                    fetchAndDraw();
+                }
+            });
+
+            await fetchAndDraw();
+        },
+        leave() { this.away?.abort(); },
+    },
+
+    recurring: {
+        nav: ['Recurring', 'repeat'],
+        render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Recurring</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
+            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <h1 class="font-display text-2xl text-text">Recurring</h1>
+                    <div class="flex flex-wrap items-center gap-2">
+                        ${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
+                        ${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}
+                    </div>
+                </div>
+                <div data-rec-list></div>
+            </div>`;
+        },
+        async mount(el) {
+            if (!state.spaceId) return;
+            const draw = async () => {
+                const rules = await api.get(spaceUrl(`/recurring?today=${encodeURIComponent(todayYMD())}`));
+                const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
+                const host = el.querySelector('[data-rec-list]');
+                if (!filtered.length) {
+                    host.innerHTML = `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }), fill: false })}</section>`;
+                    ui.icons(host);
+                    return;
+                }
+                host.innerHTML = `<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">${filtered.map((r) => `<li><article class="flex h-full flex-col gap-4 rounded-3xl bg-mantle p-5">
+                    <header class="flex items-start gap-3">
+                        ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-5 text-[10px]')}<h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
+                            <div class="mt-1 flex flex-wrap items-center gap-1.5">${ui.chip(r.category, { tone: catTone(r.category) })}${ui.status(r.active ? 'Active' : 'Paused', r.active ? 'green' : 'neutral')}</div>
+                        </div>
+                        <span class="shrink-0 font-mono text-base font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
+                    </header>
+                    <dl class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+                        <div><dt class="text-overlay1">Interval</dt><dd class="mt-0.5 text-sm text-subtext1">${ui.esc(intervalLabel(r))}</dd></div>
+                        <div><dt class="text-overlay1">Start Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${ui.fmtDate(r.startDate)}</dd></div>
+                        <div><dt class="text-overlay1">End Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.endDate ? ui.fmtDate(r.endDate) : 'Indefinite'}</dd></div>
+                        <div><dt class="text-overlay1">Last Generated</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.lastGeneratedDate ? ui.fmtDate(r.lastGeneratedDate) : 'Pending'}</dd></div>
+                    </dl>
+                    ${r.notes ? `<p class="line-clamp-2 text-xs text-overlay1">${ui.esc(r.notes)}</p>` : ''}
+                    <footer class="mt-auto flex flex-wrap items-center gap-2 pt-1">
+                        ${r.active
+                            ? ui.button('Pause', { icon: 'pause', size: 'sm', attrs: `data-rec-pause="${ui.esc(r.id)}"` })
+                            : ui.button('Resume', { icon: 'play', variant: 'success', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}
+                        ${ui.button('Edit', { icon: 'pencil', size: 'sm', variant: 'ghost', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}
+                        <span class="ml-auto">${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</span>
+                    </footer>
+                </article></li>`).join('')}</ul>`;
+                ui.icons(host);
+
+                host.onclick = async (e) => {
+                    const pauseBtn = e.target.closest('[data-rec-pause]');
+                    if (pauseBtn) {
+                        await api.post(spaceUrl(`/recurring/${pauseBtn.dataset.recPause}/pause`), {});
+                        ui.toast('Rule paused; past transactions preserved', { tone: 'neutral', icon: 'pause' });
+                        draw();
+                        return;
+                    }
+                    const resumeBtn = e.target.closest('[data-rec-resume]');
+                    if (resumeBtn) {
+                        const r = rules.find((x) => x.id === resumeBtn.dataset.recResume);
+                        if (r) openRecurringModal({ rule: r, mode: 'resume', onSaved: draw });
+                        return;
+                    }
+                    const editBtn = e.target.closest('[data-rec-edit]');
+                    if (editBtn) {
+                        const r = rules.find((x) => x.id === editBtn.dataset.recEdit);
+                        if (r) openRecurringModal({ rule: r, mode: 'edit', onSaved: draw });
+                        return;
+                    }
+                    const delBtn = e.target.closest('[data-rec-del]');
+                    if (delBtn) {
+                        const r = rules.find((x) => x.id === delBtn.dataset.recDel);
+                        if (!r) return;
+                        const { ok, el: modalEl } = await ui.confirm({
+                            title: `Delete ${r.name}?`,
+                            message: 'Past transactions remain unless you choose to delete linked history.',
+                            confirmLabel: 'Delete',
+                            danger: true,
+                            icon: 'trash-2',
+                            extra: `<div class="mt-3">${ui.checkbox({ name: 'del-history', label: 'Also delete all linked past transactions' })}</div>`,
+                        });
+                        if (ok) {
+                            const delHist = modalEl.querySelector('[data-name="del-history"]')?.getAttribute('aria-checked') === 'true';
+                            await api.del(spaceUrl(`/recurring/${r.id}?deleteHistory=${delHist}`));
+                            ui.toast('Recurring rule deleted', { tone: 'red', icon: 'trash-2' });
+                            draw();
+                        }
+                    }
+                };
+            };
+
+            el.addEventListener('ui-change', (e) => {
+                if (e.detail.name === 'rec-filter') {
+                    state.recurringFilter = e.detail.value;
+                    draw();
+                }
+            });
+            ui.on('rec-add', () => openRecurringModal({ mode: 'create', onSaved: draw }));
+            await draw();
+        },
+    },
+
+    analysis: {
+        nav: ['Analysis', 'chart-line'],
+        render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Analysis</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
+            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-3">
+                        <h1 class="font-display text-2xl text-text">Analysis</h1>
+                        ${ui.segmented({ name: 'an-period', value: state.analysis.period, ground: true, options: [
+                            { value: 'last_month', label: '1M' },
+                            { value: '6_months', label: '6M' },
+                            { value: 'ytd', label: 'YTD' },
+                            { value: '1_year', label: '1Y' },
+                            { value: 'all_time', label: 'All' },
+                        ] })}
+                    </div>
+                    <div data-an-filters class="flex flex-wrap items-center gap-2"></div>
+                </div>
+                <div data-an-body class="flex flex-col gap-4"></div>
+            </div>`;
+        },
+        async mount(el) {
+            if (!state.spaceId) return;
+            const draw = async () => {
+                const params = new URLSearchParams({
+                    period: state.analysis.period,
+                    currency: state.currency || state.config.defaultCurrency,
+                    category: state.analysis.category,
+                    today: todayYMD(),
+                    tzOffset: String(tzOffset()),
+                });
+                const data = await api.get(spaceUrl(`/analysis?${params}`));
+                state.currency = data.currency;
+
+                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
+                const fHost = el.querySelector('[data-an-filters]');
+                fHost.innerHTML = `
+                    ${ui.select({ name: 'an-cat', value: state.analysis.category, pill: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...allCats.map((c) => ({ value: c, label: c, dot: catTone(c) }))] })}
+                    ${ui.select({ name: 'an-cur', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) })}`;
+                ui.icons(fHost);
+
+                const body = el.querySelector('[data-an-body]');
+                const s = data.summary;
+                const netTone = s.netCashflow >= 0 ? 'green' : 'red';
+                const expCats = data.categories.filter((c) => c.type === 'expense');
+
+                body.innerHTML = `
+                    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalIncome, data.currency))}</p></div></div>
+                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalExpense, data.currency))}</p></div></div>
+                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('scale', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Cashflow</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(s.netCashflow), data.currency))}</p></div></div>
+                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('piggy-bank', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Avg Monthly Spend</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.avgMonthlySpend, data.currency))}</p></div></div>
+                    </div>
+                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                        <header class="flex items-center justify-between gap-2">
+                            <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
+                            <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
+                        </header>
+                        ${data.series.length ? '<div class="relative h-72 w-full"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
+                    </section>
+                    <div class="grid items-start gap-4 lg:grid-cols-2">
+                        <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                            <header class="flex items-center justify-between"><h2 class="font-display text-[16px] font-medium text-text">Category Breakdown</h2><span class="text-xs text-overlay1">${expCats.length} expense categories</span></header>
+                            ${expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
+                                const tone = catTone(c.category);
+                                return `<li class="flex flex-col gap-1.5">
+                                    <div class="flex items-center justify-between gap-2 text-sm">
+                                        <span class="flex items-center gap-2 text-text">${ui.dot(tone)}<span>${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
+                                        <span class="font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
+                                    </div>
+                                    ${ui.meter(c.percent, tone)}
+                                </li>`;
+                            }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false })}
+                        </section>
+                        <section class="${ui.cls.panel} flex flex-col gap-5 p-5">
+                            <header><h2 class="font-display text-[16px] font-medium text-text">Insights</h2></header>
+                            <div>
+                                <p class="${ui.cls.label} mb-2 px-1">Largest Expenses</p>
+                                ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                                    <div class="min-w-0"><p class="truncate text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
+                                    <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
+                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
+                            </div>
+                            <div>
+                                <p class="${ui.cls.label} mb-2 px-1">Consistent & Recurring Spend</p>
+                                ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                                    <div class="min-w-0">
+                                        <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="truncate">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                        <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
+                                    </div>
+                                    <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
+                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
+                            </div>
+                        </section>
+                    </div>`;
+                ui.icons(body);
+
+                if (data.series.length) {
+                    destroyCharts();
+                    const canvas = body.querySelector('[data-an-chart]');
+                    state.charts.push(new Chart(canvas, {
+                        type: 'bar',
+                        data: {
+                            labels: data.series.map((p) => p.label),
+                            datasets: [
+                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctp('mauve'), backgroundColor: ctp('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
+                            ],
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            scales: {
+                                x: { grid: { display: false }, ticks: { color: ctp('overlay1') } },
+                                y: { grid: { color: ctp('surface0') }, ticks: { color: ctp('overlay1') } },
+                            },
+                            plugins: {
+                                legend: { labels: { color: ctp('subtext1'), usePointStyle: true, boxWidth: 8 } },
+                                tooltip: {
+                                    backgroundColor: ctp('crust'),
+                                    titleColor: ctp('text'),
+                                    bodyColor: ctp('subtext1'),
+                                    borderColor: ctp('surface1'),
+                                    borderWidth: 1,
+                                    callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${fmtMoney(ctx.raw, data.currency)}` },
+                                },
+                            },
+                        },
+                    }));
+                }
+            };
+
+            el.addEventListener('ui-change', (e) => {
+                const { name, value } = e.detail;
+                if (name === 'an-period') { state.analysis.period = value; draw(); }
+                else if (name === 'an-cat') { state.analysis.category = value; draw(); }
+                else if (name === 'an-cur') { state.currency = value; draw(); }
+            });
+
+            await draw();
+        },
+        leave() { destroyCharts(); },
+        theme() { app.refresh(); },
+    },
+
+    settings: {
+        nav: ['Settings', 'settings'],
+        render() {
+            const cfg = state.config;
+            const hasSpace = Boolean(state.spaceId && cfg);
+            const settingRow = (label, hint, control) => `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
+            const catChips = (list, type, protectedName) => list.map((c) => ui.chip(c, {
+                tone: catTone(c),
+                remove: c.toLowerCase() === protectedName.toLowerCase() ? '' : `cat-del-${type}`,
+            })).join('');
+
+            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <h1 class="font-display text-2xl text-text">Settings</h1>
+                        ${state.me ? ui.chip(state.me.username, { icon: 'user-round' }) : ''}
+                    </div>
+                    ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
+                </div>
+                <div class="grid items-start gap-4 lg:grid-cols-2">
+                    ${hasSpace ? `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                        <h2 class="font-display text-[16px] font-medium text-text">General & Billing Cycle</h2>
+                        ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
+                        ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
+                        ${settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}
+                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
+                    </section>
+
+                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                        <h2 class="font-display text-[16px] font-medium text-text">Categories</h2>
+                        <div>
+                            <p class="${ui.cls.label} mb-2 px-1">Expense Categories</p>
+                            <div data-exp-cats class="mb-2 flex flex-wrap gap-1.5">${catChips(cfg.expenseCategories, 'expense', 'Uncategorized')}</div>
+                            <form data-add-cat="expense" class="flex gap-2">
+                                <div class="flex-1">${ui.input({ name: 'new-exp-cat', placeholder: 'Add expense category' })}</div>
+                                ${ui.button('Add', { icon: 'plus', type: 'submit' })}
+                            </form>
+                        </div>
+                        <div>
+                            <p class="${ui.cls.label} mb-2 px-1">Income Categories</p>
+                            <div data-inc-cats class="mb-2 flex flex-wrap gap-1.5">${catChips(cfg.incomeCategories, 'income', 'Other Income')}</div>
+                            <form data-add-cat="income" class="flex gap-2">
+                                <div class="flex-1">${ui.input({ name: 'new-inc-cat', placeholder: 'Add income category' })}</div>
+                                ${ui.button('Add', { icon: 'plus', type: 'submit' })}
+                            </form>
+                        </div>
+                    </section>
+
+                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                        <h2 class="font-display text-[16px] font-medium text-text">Import</h2>
+                        <p class="text-sm text-overlay1">Import transactions from CSV or JSON exports with column mapping, presets for Actual Budget, Firefly III, YNAB, and Mint, and duplicate skipping.</p>
+                        <div class="flex flex-wrap gap-2">
+                            ${ui.button('Guided Import', { icon: 'file-up', variant: 'primary', action: 'open-import' })}
+                        </div>
+                    </section>
+
+                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                        <h2 class="font-display text-[16px] font-medium text-text">Export & Backup</h2>
+                        <p class="text-sm text-overlay1">Export transactions or download a complete ZIP backup including settings, year-sharded ledgers, and receipt attachments.</p>
+                        <div class="flex flex-wrap gap-2">
+                            ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
+                            ${ui.button('Export JSON', { icon: 'file-json', action: 'exp-json' })}
+                            ${ui.button('Full ZIP Backup', { icon: 'archive', variant: 'primary', action: 'exp-zip' })}
+                            ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
+                        </div>
+                    </section>` : `<section class="${ui.cls.panel} flex flex-col gap-4 p-5 lg:col-span-2">
+                        <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
+                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
+                    </section>`}
+
+                    ${authUI.renderPasswordPanel()}
+                    ${authUI.renderMFAPanel(state.me)}
+                    ${authUI.renderTokensPanel()}
+                </div>
+            </div>`;
+        },
+        async mount(el) {
+            const saveConfig = async (patch) => {
+                const next = { ...state.config, ...patch };
+                try {
+                    state.config = await api.put(spaceUrl('/config'), next);
+                    state.currency = state.config.defaultCurrency;
+                    await loadCycle();
+                    ui.toast('Settings saved', { tone: 'green', icon: 'circle-check', timeout: 2000 });
+                } catch (err) {
+                    ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                }
+            };
+
+            el.addEventListener('ui-change', async (e) => {
+                const { name, value } = e.detail;
+                if (name === 'set-currency') saveConfig({ defaultCurrency: value });
+                else if (name === 'set-cycle-day') {
+                    const d = Number(value);
+                    if (d >= 1 && d <= 31) saveConfig({ cycleStartDay: d });
+                } else if (name === 'set-cycle-label') saveConfig({ cycleLabel: value });
+                else if (name === 'set-light') ui.theme.set(value);
+                else if (name === 'restore-zip') {
+                    const file = value[0];
+                    if (!file) return;
+                    const { ok } = await ui.confirm({ title: 'Restore from backup?', message: 'This replaces your current config and transaction shards with the archive contents.', confirmLabel: 'Restore', danger: true, icon: 'archive-restore' });
+                    if (!ok) return;
+                    const fd = new FormData();
+                    fd.append('file', file);
+                    try {
+                        const res = await api.req(spaceUrl('/import/backup'), { method: 'POST', body: fd });
+                        state.config = await api.get(spaceUrl('/config'));
+                        state.currency = state.config.defaultCurrency;
+                        await loadCycle();
+                        ui.toast(`Restored ${res.imported} transactions from backup`, { tone: 'green', icon: 'circle-check' });
+                        app.refresh();
+                    } catch (err) {
+                        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                    }
+                }
+            });
+
+            el.querySelectorAll('[data-add-cat]').forEach((form) => {
+                form.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const type = form.dataset.addCat;
+                    const input = form.querySelector('input');
+                    const val = input.value.trim();
+                    if (!val) return;
+                    const key = type === 'income' ? 'incomeCategories' : 'expenseCategories';
+                    await saveConfig({ [key]: [...state.config[key], val] });
+                    app.refresh();
+                });
+            });
+
+            ui.on('cat-del-expense', async (b) => {
+                await saveConfig({ expenseCategories: state.config.expenseCategories.filter((c) => c !== b.dataset.value) });
+                app.refresh();
+            });
+            ui.on('cat-del-income', async (b) => {
+                await saveConfig({ incomeCategories: state.config.incomeCategories.filter((c) => c !== b.dataset.value) });
+                app.refresh();
+            });
+            ui.on('open-import', () => openImportModal());
+            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?today=${encodeURIComponent(todayYMD())}&tzOffset=${tzOffset()}`); });
+            ui.on('exp-json', () => { location.href = spaceUrl(`/export/json?today=${encodeURIComponent(todayYMD())}`); });
+            ui.on('exp-zip', () => { location.href = spaceUrl('/export/backup'); });
+
+            authUI.mountPasswordPanel(el);
+            authUI.mountMFAPanel(el, () => app.refresh());
+            await authUI.mountTokensPanel(el);
+        },
+    },
+};
+
+const app = {
+    current: null,
+    param: '',
+    signingOut: false,
+
+    async boot() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
+        ui.initDelegation();
+        ui.tooltip.init();
+        ui.initScrollObserver();
+        ui.initFiles();
+        ui.cursor.init();
+        ui.caret.init();
+
+        ui.on('tx-add', () => { if (state.spaceId) openTransactionModal(); });
+        ui.on('cycle-prev', () => shiftCycle(-1));
+        ui.on('cycle-next', () => shiftCycle(1));
+        ui.on('cycle-today', async () => { await loadCycle(); app.refresh(); });
+        ui.on('sign-out', async () => {
+            try { await api.post('/api/auth/logout', {}); } catch {}
+            state.me = null;
+            state.spaceId = '';
+            state.config = null;
+            state.cycle = null;
+            location.hash = '#/login';
+        });
+
+        document.getElementById('space-switcher').addEventListener('ui-change', async (e) => {
+            if (e.detail.name === 'active-space' && e.detail.value !== state.spaceId) {
+                await app.selectSpace(e.detail.value);
+                app.refresh();
+            }
+        });
+
+        window.addEventListener('hashchange', () => app.route());
+        window.addEventListener('themechange', () => pages[app.current]?.theme?.(document.getElementById('view')));
+
+        await app.afterAuth({ preserveHash: true });
+    },
+
+    async signedOut() {
+        if (app.signingOut) return;
+        app.signingOut = true;
+        state.me = null;
+        state.spaceId = '';
+        state.config = null;
+        state.cycle = null;
+        try {
+            const res = await fetch('/api/auth/setup');
+            const { pending } = await res.json();
+            const target = pending ? '#/setup' : '#/login';
+            if (location.hash === target) app.route();
+            else location.hash = target;
+        } catch {
+            location.hash = '#/login';
+        } finally {
+            app.signingOut = false;
+        }
+    },
+
+    async selectSpace(id) {
+        state.spaceId = id || '';
+        state.txView.user = '';
+        state.txView.selected.clear();
+        try { if (state.spaceId) localStorage.setItem('expenseowl.space', state.spaceId); } catch {}
+        if (!state.spaceId) {
+            state.config = null;
+            state.cycle = null;
+            return;
+        }
+        state.config = await api.get(spaceUrl('/config'));
+        state.currency = state.config.defaultCurrency;
+        await loadCycle();
+    },
+
+    async afterAuth({ preserveHash = false } = {}) {
+        let me;
+        try {
+            me = await api.get('/api/auth/me');
+        } catch {
+            return;
+        }
+        state.me = me;
+        if (me.admin) {
+            state.spaceId = '';
+            state.config = null;
+            state.cycle = null;
+            const cur = location.hash.replace(/^#\/?/, '').split('/')[0];
+            if (!preserveHash || !pages[cur]?.admin) {
+                const target = '#/admin-users';
+                if (location.hash === target) app.route();
+                else location.hash = target;
+            } else {
+                app.route();
+            }
+            return;
+        }
+
+        state.currencies = await api.get('/api/currencies');
+        let saved = '';
+        try { saved = localStorage.getItem('expenseowl.space') || ''; } catch {}
+        const match = me.spaces.find((s) => s.id === saved) || me.spaces[0];
+        await app.selectSpace(match?.id || '');
+
+        const cur = location.hash.replace(/^#\/?/, '').split('/')[0];
+        if (!preserveHash || !pages[cur] || pages[cur].bare || pages[cur].admin) {
+            const target = '#/overview';
+            if (location.hash === target) app.route();
+            else location.hash = target;
+        } else {
+            app.route();
+        }
+    },
+
+    route() {
+        const [rawName, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+        if (app.current) pages[app.current]?.leave?.();
+
+        let name = rawName;
+        if (!state.me) {
+            if (!pages[name]?.bare) name = 'login';
+        } else if (state.me.admin) {
+            if (!pages[name]?.admin) name = 'admin-users';
+        } else {
+            if (!pages[name] || pages[name].bare || pages[name].admin) name = 'overview';
+        }
+
+        app.current = name;
+        app.param = decodeURIComponent(rest.join('/'));
+        const page = pages[app.current];
+        const header = document.querySelector('body > header');
+        header.classList.toggle('hidden', Boolean(page.bare));
+
+        const old = document.getElementById('view');
+        const el = old.cloneNode(false);
+        old.replaceWith(el);
+        ui.popover.close();
+        ui.tooltip.hide();
+        el.innerHTML = page.render();
+        page.mount?.(el);
+        app.renderNav();
+        ui.icons(el);
+    },
+
+    refresh() {
+        app.route();
+    },
+
+    renderNav() {
+        const page = pages[app.current];
+        if (page?.bare || !state.me) return;
+
+        const brand = document.getElementById('brand-link');
+        brand.href = state.me.admin ? '#/admin-users' : '#/overview';
+
+        const switcher = document.getElementById('space-switcher');
+        if (!state.me.admin && state.me.spaces.length > 1) {
+            switcher.classList.remove('hidden');
+            switcher.innerHTML = ui.select({
+                name: 'active-space',
+                value: state.spaceId,
+                pill: true,
+                size: 'sm',
+                collapse: true,
+                icon: currentSpace()?.kind === 'shared' ? 'users' : 'user-round',
+                options: state.me.spaces.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    icon: s.kind === 'shared' ? 'users' : 'user-round',
+                    hint: s.kind === 'shared' ? `${s.members.length} members` : 'Personal ledger',
+                })),
+            });
+            ui.icons(switcher);
+        } else {
+            switcher.classList.add('hidden');
+            switcher.innerHTML = '';
+        }
+
+        const nav = document.getElementById('nav');
+        const isAdmin = Boolean(state.me.admin);
+        nav.innerHTML = Object.entries(pages).filter(([, p]) => p.nav && Boolean(p.admin) === isAdmin).map(([key, p]) => {
+            const on = app.current === key;
+            const [label, icon] = p.nav;
+            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
+        }).join('');
+        ui.icons(nav);
+    },
+};
+
+app.boot();

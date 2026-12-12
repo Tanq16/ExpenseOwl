@@ -1,4 +1,11 @@
 data
+scratch/
+expenseowl
+expenseowl-*
 main
 .DS_Store
 .vscode
+internal/server/static/.assets-stamp
+internal/server/static/js/
+internal/server/static/css/
+internal/server/static/fonts/

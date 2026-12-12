@@ -1,4 +1,4 @@
-const CAT_TONES = ['mauve', 'blue', 'teal', 'peach', 'pink', 'sapphire', 'yellow', 'lavender', 'flamingo', 'sky', 'maroon', 'rosewater'];
+const CAT_TONES = ['mauve', 'sapphire', 'teal', 'peach', 'pink', 'lavender', 'yellow', 'sky', 'flamingo', 'maroon', 'rosewater'];
 
 const state = {
     config: null,
@@ -99,6 +99,12 @@ function ctp(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(`--ctp-${name}`).trim();
 }
 
+function ctpChart(name) {
+    const hex = ctp(name);
+    if (!ui.theme.light() || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    return `${hex}bf`;
+}
+
 function catTone(cat) {
     let h = 0;
     for (let i = 0; i < cat.length; i++) h = (h * 31 + cat.charCodeAt(i)) >>> 0;
@@ -191,11 +197,10 @@ function openImageViewer(src, title) {
 
 function cycleBar(cycle) {
     if (!cycle) return '';
-    return `<div class="inline-flex items-center gap-1 rounded-full bg-mantle p-1">
+    return `<div class="inline-flex items-center justify-between gap-1 rounded-full bg-mantle p-1 max-sm:flex max-sm:w-full">
         ${ui.iconButton('chevron-left', { tip: 'Previous cycle', size: 'sm', action: 'cycle-prev' })}
         <span class="px-2 text-sm font-medium text-text whitespace-nowrap">${ui.esc(cycle.label)}<span class="ml-2 text-xs font-normal text-overlay1 max-md:hidden">${ui.fmtDate(cycle.startDate)} - ${ui.fmtDate(cycle.endDate)}</span></span>
-        ${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}
-        ${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}
+        <span class="flex items-center gap-0.5">${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}</span>
     </div>`;
 }
 
@@ -845,12 +850,10 @@ const pages = {
         nav: ['Overview', 'layout-dashboard'],
         render() {
             return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-3">
-                        <h1 class="font-display text-2xl text-text">Overview</h1>
-                        <span data-cycle-host></span>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
+                <div class="mb-5 flex flex-wrap items-center gap-3">
+                    <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
+                    <span data-cycle-host class="max-lg:order-last max-lg:w-full"></span>
+                    <div class="flex items-center gap-2 lg:ml-auto">
                         <span data-cur-host></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
@@ -955,7 +958,7 @@ const pages = {
                         labels: catEntries.map(([c]) => c),
                         datasets: [{
                             data: catEntries.map(([, v]) => v),
-                            backgroundColor: catEntries.map(([c]) => ctp(catTone(c))),
+                            backgroundColor: catEntries.map(([c]) => ctpChart(catTone(c))),
                             borderColor: ctp('mantle'),
                             borderWidth: 3,
                             hoverOffset: 4,
@@ -1004,12 +1007,10 @@ const pages = {
         away: null,
         render() {
             return `<div class="flex h-full min-h-0 flex-col gap-4">
-                <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-3">
-                        <h1 class="font-display text-2xl text-text">Transactions</h1>
-                        <span data-tx-cycle></span>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
+                <div class="flex shrink-0 flex-wrap items-center gap-3">
+                    <h1 class="font-display text-2xl text-text max-lg:mr-auto">Transactions</h1>
+                    <span data-tx-cycle class="max-lg:order-last max-lg:w-full"></span>
+                    <div class="flex items-center gap-2 lg:ml-auto">
                         <span data-tx-cur></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
@@ -1466,9 +1467,9 @@ const pages = {
                         data: {
                             labels: data.series.map((p) => p.label),
                             datasets: [
-                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctp('green'), borderRadius: 8, maxBarThickness: 28 },
-                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctp('red'), borderRadius: 8, maxBarThickness: 28 },
-                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctp('mauve'), backgroundColor: ctp('mauve'), tension: 0.3, pointRadius: 3 },
+                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28 },
+                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28 },
+                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctpChart('mauve'), backgroundColor: ctpChart('mauve'), tension: 0.3, pointRadius: 3 },
                             ],
                         },
                         options: {
@@ -1693,7 +1694,7 @@ const app = {
         nav.innerHTML = Object.entries(pages).filter(([, p]) => p.nav).map(([key, p]) => {
             const on = app.current === key;
             const [label, icon] = p.nav;
-            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-4 text-sm whitespace-nowrap transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-3 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
+            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-3 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
         }).join('');
         ui.icons(nav);
     },

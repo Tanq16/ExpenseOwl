@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tanq16/expenseowl/internal/auth"
 )
 
 var compressible = []string{".css", ".html", ".js", ".json", ".mjs", ".svg", ".wasm"}
@@ -46,7 +48,7 @@ func loadAssets(fsys fs.FS) (map[string]func() (*asset, error), error) {
 	return assets, err
 }
 
-func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request, _ auth.Access) {
 	name := strings.TrimPrefix(r.URL.Path, "/static/")
 	load, ok := s.assets[name]
 	if !ok {

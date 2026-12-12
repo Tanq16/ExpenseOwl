@@ -8,12 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#11111b">
-    <script>
-        if (localStorage.getItem('expenseowl.theme') === 'light') {
-            document.documentElement.classList.add('light');
-            document.querySelector('meta[name=theme-color]').content = '#f8f9fb';
-        }
-    </script>
+    <script src="/static/theme.js"></script>
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="ExpenseOwl">
 
@@ -95,11 +90,12 @@
     </style>
 </head>
 <body class="bg-crust text-subtext0 h-dvh overflow-hidden flex flex-col font-sans antialiased accent-mauve [-webkit-tap-highlight-color:transparent]">
-    <header class="shrink-0 flex items-center gap-3 px-3 pt-3 sm:px-4 sm:pt-4 lg:px-5 lg:pt-5">
-        <a href="#/overview" aria-label="ExpenseOwl" draggable="false" class="flex shrink-0 items-center gap-2.5 font-display text-xl font-medium text-text">
+    <header class="shrink-0 flex items-center gap-2 px-3 pt-3 sm:gap-3 sm:px-4 sm:pt-4 lg:px-5 lg:pt-5">
+        <a id="brand-link" href="#/overview" aria-label="ExpenseOwl" draggable="false" class="flex shrink-0 items-center gap-2.5 font-display text-xl font-medium text-text">
             <img src="/static/icons/logo.svg" alt="" draggable="false" class="size-10 sm:size-11">
             <span class="max-sm:hidden">ExpenseOwl</span>
         </a>
+        <div id="space-switcher" class="hidden shrink-0"></div>
         <nav id="nav" class="ml-auto flex gap-1 rounded-full bg-mantle p-1"></nav>
     </header>
 
@@ -108,11 +104,7 @@
     <div id="layer-root"></div>
 
     <script src="/static/ui.js"></script>
+    <script src="/static/auth.js"></script>
     <script src="/static/app.js"></script>
-    <script>
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/sw.js');
-        }
-    </script>
 </body>
 </html>

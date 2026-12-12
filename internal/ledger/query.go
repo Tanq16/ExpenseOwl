@@ -53,7 +53,15 @@ func CurrentCycle(todayYMD string, startDay int, label string) CycleInfo {
 	return CycleForMonth(y, m, startDay, label)
 }
 
-func (s *Store) ListTransactions(q TransactionQuery, todayYMD string) (TransactionListResult, error) {
+func (s *Store) ListTransactions(spaceID string, q TransactionQuery, todayYMD string) (TransactionListResult, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return TransactionListResult{}, err
+	}
+	return sp.listTransactions(q, todayYMD)
+}
+
+func (s *spaceStore) listTransactions(q TransactionQuery, todayYMD string) (TransactionListResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.materializeLocked(todayYMD); err != nil {
@@ -97,6 +105,9 @@ func (s *Store) ListTransactions(q TransactionQuery, todayYMD string) (Transacti
 			continue
 		}
 		if q.Tag != "" && !slices.ContainsFunc(tx.Tags, func(t string) bool { return strings.EqualFold(t, q.Tag) }) {
+			continue
+		}
+		if q.UserID != "" && tx.UserID != q.UserID {
 			continue
 		}
 		if q.StartDate != "" || q.EndDate != "" {
@@ -220,7 +231,15 @@ func fuzzyScore(query, text string) int {
 	return score
 }
 
-func (s *Store) Analyze(period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
+func (s *Store) Analyze(spaceID, period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return AnalysisResult{}, err
+	}
+	return sp.analyze(period, currency, category, todayYMD, tzOffsetMin)
+}
+
+func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.materializeLocked(todayYMD); err != nil {

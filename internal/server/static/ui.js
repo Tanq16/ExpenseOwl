@@ -119,6 +119,10 @@ const ui = {
         return `<span class="flex ${s} shrink-0 items-center justify-center ${ui.tone.chip(tone)}"><i data-lucide="${icon}"></i></span>`;
     },
 
+    avatar(name, tone = 'mauve', size = 'size-8 text-sm', tip = '') {
+        return `<span ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="inline-flex ${size} shrink-0 items-center justify-center rounded-full font-display font-semibold select-none ${ui.tone.chip(tone)}">${ui.esc(String(name).charAt(0).toUpperCase())}</span>`;
+    },
+
     spinner(cls = 'size-4') {
         return `<i data-lucide="loader-circle" class="${cls} animate-spin"></i>`;
     },
@@ -128,8 +132,8 @@ const ui = {
         return `<${tag} ${group ? `role="group" aria-label="${ui.esc(label)}"` : ''} class="flex min-w-0 flex-col gap-1.5"><span class="${ui.cls.label} px-1">${ui.esc(label)}</span>${control}${hint ? `<span class="px-1 text-xs text-overlay1">${hint}</span>` : ''}</${tag}>`;
     },
 
-    input({ name, value = '', placeholder = '', type = 'text', icon, mono = false, attrs = '' }) {
-        const base = `<input type="${type}" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="off" class="${ui.cls.input} ${icon ? 'pl-10' : ''} ${type === 'password' ? 'pr-12' : ''} ${mono ? 'font-mono' : ''}" ${attrs}>`;
+    input({ name, value = '', placeholder = '', type = 'text', icon, mono = false, autocomplete = 'off', attrs = '' }) {
+        const base = `<input type="${type}" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="${autocomplete}" class="${ui.cls.input} ${icon ? 'pl-10' : ''} ${type === 'password' ? 'pr-12' : ''} ${mono ? 'font-mono' : ''}" ${attrs}>`;
         if (!icon && type !== 'password') return base;
         return `<span class="relative flex">${icon ? `<i data-lucide="${icon}" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i>` : ''}${base}${type === 'password' ? `<span class="absolute inset-y-0 right-1 flex items-center">${ui.iconButton('eye', { tip: 'Show', size: 'sm', variant: 'inset', attrs: 'data-ui="reveal"' })}</span>` : ''}</span>`;
     },
@@ -887,6 +891,196 @@ const ui = {
         };
         el.querySelector('button')?.addEventListener('click', () => { action.onClick?.(); dismiss(); });
         setTimeout(dismiss, timeout);
+    },
+
+    async copy(text, button) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            const ta = Object.assign(document.createElement('textarea'), { value: text });
+            ta.style.cssText = 'position:fixed;opacity:0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+        }
+        if (!button) return;
+        button.dataset.tipIdle ??= button.dataset.tip;
+        button.innerHTML = '<i data-lucide="check" class="size-4 text-green"></i>';
+        button.dataset.tip = 'Copied';
+        ui.icons(button);
+        clearTimeout(button._copied);
+        button._copied = setTimeout(() => {
+            button.innerHTML = '<i data-lucide="copy" class="size-4"></i>';
+            button.dataset.tip = button.dataset.tipIdle;
+            ui.icons(button);
+        }, 1500);
+    },
+
+    qr: {
+        encode(text) {
+            const bytes = [...new TextEncoder().encode(text)];
+            const ECC = [10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
+            const BLOCKS = [1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+            const raw = (v) => {
+                let n = (16 * v + 128) * v + 64;
+                if (v >= 2) {
+                    const a = Math.floor(v / 7) + 2;
+                    n -= (25 * a - 10) * a - 55;
+                    if (v >= 7) n -= 36;
+                }
+                return n;
+            };
+            const capacity = (v) => Math.floor(raw(v) / 8) - ECC[v - 1] * BLOCKS[v - 1];
+            const ver = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].find((v) => 4 + (v < 10 ? 8 : 16) + bytes.length * 8 <= capacity(v) * 8);
+            if (!ver) throw new Error('qr: text too long');
+            const size = ver * 4 + 17;
+            const ecc = ECC[ver - 1];
+            const nb = BLOCKS[ver - 1];
+            const total = Math.floor(raw(ver) / 8);
+            const cap = capacity(ver);
+            const bits = [];
+            const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+            put(4, 4);
+            put(bytes.length, ver < 10 ? 8 : 16);
+            bytes.forEach((b) => put(b, 8));
+            put(0, Math.min(4, cap * 8 - bits.length));
+            put(0, (8 - (bits.length % 8)) % 8);
+            const data = [];
+            for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+            for (let pad = 0xec; data.length < cap; pad ^= 0xec ^ 0x11) data.push(pad);
+
+            const mul = (x, y) => {
+                let z = 0;
+                for (let i = 7; i >= 0; i--) {
+                    z = (z << 1) ^ ((z >>> 7) * 0x11d);
+                    z ^= ((y >>> i) & 1) * x;
+                }
+                return z;
+            };
+            const div = Array(ecc).fill(0);
+            div[ecc - 1] = 1;
+            for (let i = 0, root = 1; i < ecc; i++, root = mul(root, 2)) {
+                for (let j = 0; j < ecc; j++) {
+                    div[j] = mul(div[j], root);
+                    if (j + 1 < ecc) div[j] ^= div[j + 1];
+                }
+            }
+            const rem = (d) => {
+                const r = Array(ecc).fill(0);
+                for (const b of d) {
+                    const f = b ^ r.shift();
+                    r.push(0);
+                    div.forEach((c, i) => { r[i] ^= mul(c, f); });
+                }
+                return r;
+            };
+            const short = nb - (total % nb);
+            const shortLen = Math.floor(total / nb);
+            const blocks = [];
+            for (let i = 0, k = 0; i < nb; i++) {
+                const len = shortLen - ecc + (i < short ? 0 : 1);
+                const d = data.slice(k, k + len);
+                k += len;
+                const e = rem(d);
+                if (i < short) d.push(0);
+                blocks.push(d.concat(e));
+            }
+            const words = [];
+            for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - ecc || j >= short) words.push(b[i]); });
+
+            const m = Array.from({ length: size }, () => Array(size).fill(false));
+            const fixed = Array.from({ length: size }, () => Array(size).fill(false));
+            const set = (x, y, dark) => {
+                m[y][x] = dark;
+                fixed[y][x] = true;
+            };
+            const bit = (v, i) => ((v >>> i) & 1) === 1;
+            for (let i = 0; i < size; i++) {
+                set(6, i, i % 2 === 0);
+                set(i, 6, i % 2 === 0);
+            }
+            for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) {
+                for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+                    const x = cx + dx;
+                    const y = cy + dy;
+                    const d = Math.max(Math.abs(dx), Math.abs(dy));
+                    if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+                }
+            }
+            if (ver > 1) {
+                const n = Math.floor(ver / 7) + 2;
+                const step = Math.ceil((ver * 4 + 4) / (n * 2 - 2)) * 2;
+                const pos = [6];
+                for (let p = size - 7; pos.length < n; p -= step) pos.splice(1, 0, p);
+                pos.forEach((x, i) => pos.forEach((y, j) => {
+                    if ((i === 0 && j === 0) || (i === 0 && j === n - 1) || (i === n - 1 && j === 0)) return;
+                    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(x + dx, y + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+                }));
+            }
+            const fmt = 0x5412;
+            for (let i = 0; i <= 5; i++) set(8, i, bit(fmt, i));
+            set(8, 7, bit(fmt, 6));
+            set(8, 8, bit(fmt, 7));
+            set(7, 8, bit(fmt, 8));
+            for (let i = 9; i < 15; i++) set(14 - i, 8, bit(fmt, i));
+            for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(fmt, i));
+            for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(fmt, i));
+            set(8, size - 8, true);
+            if (ver >= 7) {
+                let r = ver;
+                for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25);
+                const v = (ver << 12) | r;
+                for (let i = 0; i < 18; i++) {
+                    const a = size - 11 + (i % 3);
+                    const b = Math.floor(i / 3);
+                    set(a, b, bit(v, i));
+                    set(b, a, bit(v, i));
+                }
+            }
+            let i = 0;
+            for (let right = size - 1; right >= 1; right -= 2) {
+                if (right === 6) right = 5;
+                for (let v = 0; v < size; v++) for (let j = 0; j < 2; j++) {
+                    const x = right - j;
+                    const y = ((right + 1) & 2) === 0 ? size - 1 - v : v;
+                    if (fixed[y][x]) continue;
+                    const dark = i < words.length * 8 && bit(words[i >>> 3], 7 - (i & 7));
+                    i++;
+                    m[y][x] = dark !== ((x + y) % 2 === 0);
+                }
+            }
+            return m;
+        },
+
+        render(host, text) {
+            const m = ui.qr.encode(text);
+            const n = m.length;
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            const node = (tag, attrs) => {
+                const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+                for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+                svg.appendChild(el);
+                return el;
+            };
+            svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`);
+            svg.setAttribute('role', 'img');
+            svg.setAttribute('aria-label', 'QR code');
+            svg.setAttribute('fill', 'currentColor');
+            svg.style.display = 'block';
+            svg.style.width = '100%';
+            svg.style.height = '100%';
+            const eyes = [[0, 0], [n - 7, 0], [0, n - 7]];
+            const inEye = (x, y) => eyes.some(([ex, ey]) => x >= ex && x < ex + 7 && y >= ey && y < ey + 7);
+            let d = '';
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x] && !inEye(x, y)) d += `M${x + 0.36} ${y + 0.06}h.28a.3.3 0 0 1 .3.3v.28a.3.3 0 0 1-.3.3h-.28a.3.3 0 0 1-.3-.3v-.28a.3.3 0 0 1 .3-.3z`;
+            node('path', { d });
+            for (const [x, y] of eyes) {
+                node('rect', { x: x + 0.5, y: y + 0.5, width: 6, height: 6, rx: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1 });
+                node('rect', { x: x + 2, y: y + 2, width: 3, height: 3, rx: 0.9 }).style.fill = 'var(--ctp-mauve)';
+            }
+            host.replaceChildren(svg);
+        },
     },
 
     fuzzy(query, text) {

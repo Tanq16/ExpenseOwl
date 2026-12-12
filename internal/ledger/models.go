@@ -54,6 +54,7 @@ type Attachment struct {
 
 type Transaction struct {
 	ID          string       `json:"id"`
+	UserID      string       `json:"userId,omitempty"`
 	Type        string       `json:"type"`
 	Amount      float64      `json:"amount"`
 	Currency    string       `json:"currency"`
@@ -68,6 +69,7 @@ type Transaction struct {
 
 type RecurringRule struct {
 	ID                string   `json:"id"`
+	UserID            string   `json:"userId,omitempty"`
 	Name              string   `json:"name"`
 	Type              string   `json:"type"`
 	Amount            float64  `json:"amount"`
@@ -97,6 +99,7 @@ type TransactionQuery struct {
 	Type        string
 	Category    string
 	Tag         string
+	UserID      string
 	Search      string
 	SortBy      string
 	SortDir     string

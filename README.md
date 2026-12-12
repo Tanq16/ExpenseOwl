@@ -14,8 +14,9 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 
 ## Features
 
+- **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
 - **Overview and billing cycles**: Monthly category doughnut chart, cashflow stats, recent activity, and configurable billing cycle start day (`1-31`) with start-month or end-month labeling.
-- **Transactions table**: Filtering by category, tag, currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk category updates, bulk delete, and sticky "Add more" batch entry.
+- **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk category updates, bulk delete, and sticky "Add more" batch entry.
 - **Native multi-currency**: Static ISO 4217 currency catalog formatted via `Intl.NumberFormat`, native currency per transaction, and exclusive single-currency filtering across tables and charts.
 - **Receipts and attachments**: Attach images and PDFs (up to 10 MB) to any transaction, with automatic browser-side `<canvas>` compression for images over 400 KB and a full-screen image viewer.
 - **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
@@ -63,6 +64,12 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 | Desktop | Mobile |
 | :---: | :---: |
 | <img src="assets/settings-desktop.png" alt="Settings desktop" width="100%" /> | <img src="assets/settings-mobile.png" alt="Settings mobile" width="100%" /> |
+
+### Admin
+
+| Desktop | Mobile |
+| :---: | :---: |
+| <img src="assets/admin-desktop.png" alt="Admin desktop" width="100%" /> | <img src="assets/admin-mobile.png" alt="Admin mobile" width="100%" /> |
 
 </details>
 
@@ -124,15 +131,19 @@ make build
 
 | Flag | Default | Description |
 |---|---|---|
-| `-config` | `~/.config/expenseowl` | Directory holding `config.json`, `transactions/`, and `attachments/` |
+| `-config` | `~/.config/expenseowl` | Directory holding auth state (`users.json`, `sessions.json`, `tokens.json`, `spaces.json`) and per-account `spaces/` data |
 | `-listen` | `127.0.0.1:8080` | Address and port to listen on (container defaults to `0.0.0.0:8080`) |
+| `-trusted-proxies` | `127.0.0.0/8,::1/128` | Comma-separated CIDRs of reverse proxies allowed to supply `X-Forwarded-For` |
 | `-debug` | `false` | Enable debug logging |
 
-All application settings (default currency, billing cycle start day and label, expense and income categories, and light/dark theme) are configured in the Settings view and persisted inside the `-config` directory.
+On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view.
+
+All ledger settings (default currency, billing cycle start day and label, expense and income categories, and light/dark theme) are configured in the Settings view and persisted inside the `-config` directory.
 
 ## Notes
 
-- **Storage layout**: Data is stored as plain JSON files under `-config`: `config.json`, year-sharded `transactions/<YYYY>.json`, and `attachments/<uuid>.<ext>`. Every write is atomic via temp-file rename.
+- **Storage layout**: Auth state lives in `-config` (`users.json`, `sessions.json`, `tokens.json`, `spaces.json` at mode `0600`) alongside per-account directories under `spaces/<id>/` holding `config.json`, year-sharded `transactions/<YYYY>.json`, and `attachments/<uuid>.<ext>`. Every write is atomic via temp-file rename.
+- **Authentication**: Session cookies carry `Secure` and `HttpOnly`, so sign-in works over HTTPS or `localhost`. If the admin forgets their password, remove the admin entry from `users.json` and restart to print a fresh setup token while keeping users and ledger data intact.
 - **Timestamps**: Transactions are stored in UTC RFC3339 and rendered in the browser's local timezone. Entries added for today use the current local time; past, future, and recurring entries use local noon to avoid date drift across timezones.
 - **No external requests**: All fonts, icons, scripts, and the ISO 4217 currency catalog are embedded in the binary. Multi-currency totals stay exact by filtering charts and tables to one currency at a time.
 - **PWA**: Installable on desktop and mobile browsers over HTTPS (or `localhost`). The service worker is a no-op so deployments never serve stale cached assets.

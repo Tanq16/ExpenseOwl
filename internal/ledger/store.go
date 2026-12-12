@@ -19,6 +19,12 @@ import (
 )
 
 type Store struct {
+	mu        sync.Mutex
+	spacesDir string
+	spaces    map[string]*spaceStore
+}
+
+type spaceStore struct {
 	mu             sync.Mutex
 	dir            string
 	txDir          string
@@ -27,7 +33,27 @@ type Store struct {
 	cfg            Config
 }
 
-func NewStore(dir string) (*Store, error) {
+func NewStore(baseDir string) (*Store, error) {
+	spacesDir := filepath.Join(baseDir, "spaces")
+	if err := os.MkdirAll(spacesDir, 0o700); err != nil {
+		return nil, err
+	}
+	return &Store{
+		spacesDir: spacesDir,
+		spaces:    map[string]*spaceStore{},
+	}, nil
+}
+
+func (s *Store) space(spaceID string) (*spaceStore, error) {
+	if _, err := uuid.Parse(spaceID); err != nil {
+		return nil, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sp, ok := s.spaces[spaceID]; ok {
+		return sp, nil
+	}
+	dir := filepath.Join(s.spacesDir, spaceID)
 	txDir := filepath.Join(dir, "transactions")
 	attachmentsDir := filepath.Join(dir, "attachments")
 	for _, d := range []string{dir, txDir, attachmentsDir} {
@@ -35,19 +61,35 @@ func NewStore(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	s := &Store{
+	sp := &spaceStore{
 		dir:            dir,
 		txDir:          txDir,
 		attachmentsDir: attachmentsDir,
 		configPath:     filepath.Join(dir, "config.json"),
 	}
-	if err := s.loadConfigLocked(); err != nil {
+	if err := sp.loadConfigLocked(); err != nil {
 		return nil, err
 	}
-	return s, nil
+	s.spaces[spaceID] = sp
+	return sp, nil
 }
 
-func (s *Store) loadConfigLocked() error {
+func (s *Store) DeleteSpace(spaceID string) error {
+	if _, err := uuid.Parse(spaceID); err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	sp := s.spaces[spaceID]
+	delete(s.spaces, spaceID)
+	s.mu.Unlock()
+	if sp != nil {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+	}
+	return os.RemoveAll(filepath.Join(s.spacesDir, spaceID))
+}
+
+func (s *spaceStore) loadConfigLocked() error {
 	data, err := os.ReadFile(s.configPath)
 	if errors.Is(err, os.ErrNotExist) {
 		s.cfg = DefaultConfig()
@@ -64,7 +106,7 @@ func (s *Store) loadConfigLocked() error {
 	return nil
 }
 
-func (s *Store) saveConfigLocked() error {
+func (s *spaceStore) saveConfigLocked() error {
 	data, err := json.Marshal(s.cfg, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
@@ -198,10 +240,14 @@ func validateTransaction(tx *Transaction, cfg Config) error {
 	return nil
 }
 
-func (s *Store) GetConfig() Config {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return cloneConfig(s.cfg)
+func (s *Store) GetConfig(spaceID string) (Config, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Config{}, err
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return cloneConfig(sp.cfg), nil
 }
 
 func cloneConfig(c Config) Config {
@@ -216,7 +262,15 @@ func cloneConfig(c Config) Config {
 	return c
 }
 
-func (s *Store) UpdateConfig(next Config) (Config, error) {
+func (s *Store) UpdateConfig(spaceID string, next Config) (Config, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Config{}, err
+	}
+	return sp.updateConfig(next)
+}
+
+func (s *spaceStore) updateConfig(next Config) (Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if next.CycleStartDay < 1 || next.CycleStartDay > 31 {
@@ -239,11 +293,11 @@ func (s *Store) UpdateConfig(next Config) (Config, error) {
 	return cloneConfig(s.cfg), nil
 }
 
-func (s *Store) yearPath(year int) string {
+func (s *spaceStore) yearPath(year int) string {
 	return filepath.Join(s.txDir, fmt.Sprintf("%04d.json", year))
 }
 
-func (s *Store) listYearsLocked() ([]int, error) {
+func (s *spaceStore) listYearsLocked() ([]int, error) {
 	entries, err := os.ReadDir(s.txDir)
 	if err != nil {
 		return nil, err
@@ -267,7 +321,7 @@ func (s *Store) listYearsLocked() ([]int, error) {
 	return years, nil
 }
 
-func (s *Store) loadYearLocked(year int) ([]Transaction, error) {
+func (s *spaceStore) loadYearLocked(year int) ([]Transaction, error) {
 	data, err := os.ReadFile(s.yearPath(year))
 	if errors.Is(err, os.ErrNotExist) {
 		return []Transaction{}, nil
@@ -290,7 +344,7 @@ func (s *Store) loadYearLocked(year int) ([]Transaction, error) {
 	return txs, nil
 }
 
-func (s *Store) saveYearLocked(year int, txs []Transaction) error {
+func (s *spaceStore) saveYearLocked(year int, txs []Transaction) error {
 	path := s.yearPath(year)
 	if len(txs) == 0 {
 		err := os.Remove(path)
@@ -312,7 +366,7 @@ func (s *Store) saveYearLocked(year int, txs []Transaction) error {
 	return writeFileAtomic(path, data)
 }
 
-func (s *Store) loadAllTransactionsLocked() ([]Transaction, error) {
+func (s *spaceStore) loadAllTransactionsLocked() ([]Transaction, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
 		return nil, err
@@ -328,7 +382,7 @@ func (s *Store) loadAllTransactionsLocked() ([]Transaction, error) {
 	return all, nil
 }
 
-func (s *Store) findTransactionLocked(id string) (Transaction, int, int, []Transaction, error) {
+func (s *spaceStore) findTransactionLocked(id string) (Transaction, int, int, []Transaction, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
 		return Transaction{}, 0, -1, nil, err
@@ -346,7 +400,15 @@ func (s *Store) findTransactionLocked(id string) (Transaction, int, int, []Trans
 	return Transaction{}, 0, -1, nil, ErrNotFound
 }
 
-func (s *Store) CreateTransaction(tx Transaction) (Transaction, error) {
+func (s *Store) CreateTransaction(spaceID string, tx Transaction) (Transaction, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Transaction{}, err
+	}
+	return sp.createTransaction(tx)
+}
+
+func (s *spaceStore) createTransaction(tx Transaction) (Transaction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := validateTransaction(&tx, s.cfg); err != nil {
@@ -365,14 +427,26 @@ func (s *Store) CreateTransaction(tx Transaction) (Transaction, error) {
 	return tx, nil
 }
 
-func (s *Store) GetTransaction(id string) (Transaction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, _, _, _, err := s.findTransactionLocked(id)
+func (s *Store) GetTransaction(spaceID, id string) (Transaction, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Transaction{}, err
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	tx, _, _, _, err := sp.findTransactionLocked(id)
 	return tx, err
 }
 
-func (s *Store) UpdateTransaction(id string, updated Transaction, scope string) (Transaction, error) {
+func (s *Store) UpdateTransaction(spaceID, id string, updated Transaction, scope string) (Transaction, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Transaction{}, err
+	}
+	return sp.updateTransaction(id, updated, scope)
+}
+
+func (s *spaceStore) updateTransaction(id string, updated Transaction, scope string) (Transaction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing, oldYear, idx, oldSlice, err := s.findTransactionLocked(id)
@@ -383,6 +457,7 @@ func (s *Store) UpdateTransaction(id string, updated Transaction, scope string) 
 		return Transaction{}, err
 	}
 	updated.ID = existing.ID
+	updated.UserID = cmp.Or(existing.UserID, updated.UserID)
 	updated.Attachments = existing.Attachments
 	updated.RecurringID = existing.RecurringID
 
@@ -413,7 +488,15 @@ func (s *Store) UpdateTransaction(id string, updated Transaction, scope string) 
 	return updated, nil
 }
 
-func (s *Store) DeleteTransaction(id string) error {
+func (s *Store) DeleteTransaction(spaceID, id string) error {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return err
+	}
+	return sp.deleteTransaction(id)
+}
+
+func (s *spaceStore) deleteTransaction(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing, year, idx, txs, err := s.findTransactionLocked(id)
@@ -428,7 +511,15 @@ func (s *Store) DeleteTransaction(id string) error {
 	return nil
 }
 
-func (s *Store) BulkUpdateCategory(ids []string, category string) (int, error) {
+func (s *Store) BulkUpdateCategory(spaceID string, ids []string, category string) (int, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return 0, err
+	}
+	return sp.bulkUpdateCategory(ids, category)
+}
+
+func (s *spaceStore) bulkUpdateCategory(ids []string, category string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	category = strings.TrimSpace(category)
@@ -466,7 +557,15 @@ func (s *Store) BulkUpdateCategory(ids []string, category string) (int, error) {
 	return updated, nil
 }
 
-func (s *Store) BulkDeleteTransactions(ids []string) (int, error) {
+func (s *Store) BulkDeleteTransactions(spaceID string, ids []string) (int, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return 0, err
+	}
+	return sp.bulkDeleteTransactions(ids)
+}
+
+func (s *spaceStore) bulkDeleteTransactions(ids []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idSet := make(map[string]bool, len(ids))
@@ -503,7 +602,15 @@ func (s *Store) BulkDeleteTransactions(ids []string) (int, error) {
 	return deleted, nil
 }
 
-func (s *Store) AddAttachment(txID, filename, mimeType string, r io.Reader) (Attachment, error) {
+func (s *Store) AddAttachment(spaceID, txID, filename, mimeType string, r io.Reader) (Attachment, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return Attachment{}, err
+	}
+	return sp.addAttachment(txID, filename, mimeType, r)
+}
+
+func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader) (Attachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, year, idx, txs, err := s.findTransactionLocked(txID)
@@ -551,7 +658,15 @@ func (s *Store) AddAttachment(txID, filename, mimeType string, r io.Reader) (Att
 	return att, nil
 }
 
-func (s *Store) DeleteAttachment(txID, attID string) error {
+func (s *Store) DeleteAttachment(spaceID, txID, attID string) error {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return err
+	}
+	return sp.deleteAttachment(txID, attID)
+}
+
+func (s *spaceStore) deleteAttachment(txID, attID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, year, idx, txs, err := s.findTransactionLocked(txID)
@@ -572,7 +687,15 @@ func (s *Store) DeleteAttachment(txID, attID string) error {
 	return nil
 }
 
-func (s *Store) OpenAttachment(attID string) (*os.File, Attachment, error) {
+func (s *Store) OpenAttachment(spaceID, attID string) (*os.File, Attachment, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return nil, Attachment{}, err
+	}
+	return sp.openAttachment(attID)
+}
+
+func (s *spaceStore) openAttachment(attID string) (*os.File, Attachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := uuid.Parse(attID); err != nil {
@@ -604,7 +727,7 @@ func (s *Store) OpenAttachment(attID string) (*os.File, Attachment, error) {
 	return nil, Attachment{}, ErrNotFound
 }
 
-func (s *Store) removeAttachmentFilesLocked(atts []Attachment) {
+func (s *spaceStore) removeAttachmentFilesLocked(atts []Attachment) {
 	if len(atts) == 0 {
 		return
 	}

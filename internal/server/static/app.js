@@ -1,6 +1,8 @@
 const CAT_TONES = ['mauve', 'sapphire', 'teal', 'peach', 'pink', 'lavender', 'yellow', 'sky', 'flamingo', 'maroon', 'rosewater'];
 
 const state = {
+    me: null,
+    spaceId: '',
     config: null,
     currencies: [],
     cycle: null,
@@ -10,6 +12,7 @@ const state = {
         type: 'all',
         category: '',
         tag: '',
+        user: '',
         search: '',
         sortBy: 'date',
         sortDir: 'desc',
@@ -24,13 +27,31 @@ const state = {
     charts: [],
 };
 
+const currentSpace = () => state.me?.spaces?.find((s) => s.id === state.spaceId) || null;
+const isSharedSpace = () => (currentSpace()?.members?.length || 0) > 1;
+const memberName = (uid) => currentSpace()?.members?.find((m) => m.id === uid)?.username || '';
+const userAvatar = (uid, size = 'size-6 text-[11px]') => {
+    if (!isSharedSpace() || !uid) return '';
+    const name = memberName(uid);
+    return name ? ui.avatar(name, authUI.userTone(name), size, name) : '';
+};
+const spaceUrl = (path) => `/api/spaces/${encodeURIComponent(state.spaceId)}${path}`;
+const noSpaceEmpty = () => `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'wallet', title: 'No ledger assigned', hint: 'Ask your admin to add you to a personal or shared account.', fill: false })}</section>`;
+
 const api = {
     async req(url, opts = {}) {
         const res = await fetch(url, opts);
+        if (res.status === 401 && !url.startsWith('/api/auth/login')) {
+            app.signedOut();
+            throw Object.assign(new Error('signed out'), { status: 401 });
+        }
         if (res.status === 204) return null;
         const ct = res.headers.get('content-type') || '';
-        const body = ct.includes('application/json') ? await res.json() : await res.text();
-        if (!res.ok) throw new Error(body?.error || body || `HTTP ${res.status}`);
+        const body = ct.includes('application/json') ? await res.json().catch(() => null) : await res.text();
+        if (!res.ok) {
+            const msg = (typeof body === 'object' ? body?.error : body) || res.statusText || `HTTP ${res.status}`;
+            throw Object.assign(new Error(msg), { status: res.status, data: body });
+        }
         return body;
     },
     get: (url) => api.req(url),
@@ -205,12 +226,16 @@ function cycleBar(cycle) {
 }
 
 async function loadCycle(year, month) {
+    if (!state.spaceId) {
+        state.cycle = null;
+        return;
+    }
     const params = new URLSearchParams({ today: todayYMD() });
     if (year && month) {
         params.set('year', String(year));
         params.set('month', String(month));
     }
-    state.cycle = await api.get(`/api/cycle?${params}`);
+    state.cycle = await api.get(spaceUrl(`/cycle?${params}`));
 }
 
 async function shiftCycle(delta) {
@@ -360,7 +385,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                     if (isEdit) {
                         const fd = new FormData();
                         fd.append('file', file);
-                        const att = await api.req(`/api/transactions/${tx.id}/attachments`, { method: 'POST', body: fd });
+                        const att = await api.req(spaceUrl(`/transactions/${tx.id}/attachments`), { method: 'POST', body: fd });
                         existingAttachments.push(att);
                     } else {
                         pendingFiles.push(file);
@@ -382,7 +407,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         }
         const openBtn = e.target.closest('[data-att-open]');
         if (openBtn) {
-            const url = `/api/attachments/${openBtn.dataset.attOpen}`;
+            const url = spaceUrl(`/attachments/${openBtn.dataset.attOpen}`);
             if (openBtn.dataset.attMime === 'application/pdf') {
                 window.open(url, '_blank', 'noopener');
             } else {
@@ -394,7 +419,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         if (delBtn && isEdit) {
             const attId = delBtn.dataset.attDel;
             try {
-                await api.del(`/api/transactions/${tx.id}/attachments/${attId}`);
+                await api.del(spaceUrl(`/transactions/${tx.id}/attachments/${attId}`));
                 existingAttachments = existingAttachments.filter((a) => a.id !== attId);
                 refreshAtts();
                 ui.toast('Attachment removed', { tone: 'neutral', icon: 'trash-2' });
@@ -437,15 +462,15 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
 
         try {
             if (isEdit) {
-                await api.put(`/api/transactions/${tx.id}?scope=${encodeURIComponent(editScope)}`, payload);
+                await api.put(spaceUrl(`/transactions/${tx.id}?scope=${encodeURIComponent(editScope)}`), payload);
                 ui.toast('Transaction updated', { tone: 'green', icon: 'circle-check' });
                 m.close();
             } else {
-                const created = await api.post('/api/transactions', payload);
+                const created = await api.post(spaceUrl('/transactions'), payload);
                 for (const file of pendingFiles) {
                     const fd = new FormData();
                     fd.append('file', file);
-                    await api.req(`/api/transactions/${created.id}/attachments`, { method: 'POST', body: fd });
+                    await api.req(spaceUrl(`/transactions/${created.id}/attachments`), { method: 'POST', body: fd });
                 }
                 ui.toast('Transaction added', { tone: 'green', icon: 'circle-check' });
                 if (addMore) {
@@ -477,16 +502,17 @@ function openTransactionDetail(tx) {
             ${ui.button('Open', { size: 'sm', variant: 'secondary', attrs: `data-det-open="${ui.esc(a.id)}" data-det-mime="${ui.esc(a.mimeType)}" data-det-name="${ui.esc(a.filename)}"` })}
         </li>`).join('');
 
+    const authorName = isSharedSpace() ? memberName(tx.userId) : '';
     const m = ui.modal.open({
         title: tx.name,
         icon: tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right',
         tone: tx.type === 'income' ? 'green' : 'red',
-        subtitle: fmtLocalDateTime(tx.date),
+        subtitle: authorName ? `${ui.esc(fmtLocalDateTime(tx.date))} · ${ui.esc(authorName)}` : ui.esc(fmtLocalDateTime(tx.date)),
         size: 'md',
         body: `<div class="flex flex-col gap-5 pt-1">
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface0/50 p-4">
                 <div><p class="text-xs text-overlay1">Amount</p><p class="mt-0.5 font-display text-2xl tabular-nums ${tx.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(tx.amount, tx.currency))}</p></div>
-                <div class="flex flex-wrap items-center gap-2">${ui.chip(tx.category, { tone: catTone(tx.category) })}${tx.recurringId ? ui.chip('Recurring', { tone: 'mauve', icon: 'repeat' }) : ''}</div>
+                <div class="flex flex-wrap items-center gap-2">${authorName ? `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 py-1 pr-2.5 pl-1 text-xs font-medium text-text">${ui.avatar(authorName, authUI.userTone(authorName), 'size-5 text-[10px]')}${ui.esc(authorName)}</span>` : ''}${ui.chip(tx.category, { tone: catTone(tx.category) })}${tx.recurringId ? ui.chip('Recurring', { tone: 'mauve', icon: 'repeat' }) : ''}</div>
             </div>
             ${tx.tags?.length ? `<div><p class="${ui.cls.label} mb-2 px-1">Tags</p><div class="flex flex-wrap gap-1.5">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</div></div>` : ''}
             ${tx.notes ? `<div><p class="${ui.cls.label} mb-2 px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></div>` : ''}
@@ -498,7 +524,7 @@ function openTransactionDetail(tx) {
     m.el.addEventListener('click', async (e) => {
         const openBtn = e.target.closest('[data-det-open]');
         if (openBtn) {
-            const url = `/api/attachments/${openBtn.dataset.detOpen}`;
+            const url = spaceUrl(`/attachments/${openBtn.dataset.detOpen}`);
             if (openBtn.dataset.detMime === 'application/pdf') window.open(url, '_blank', 'noopener');
             else openImageViewer(url, openBtn.dataset.detName);
             return;
@@ -512,7 +538,7 @@ function openTransactionDetail(tx) {
             m.close();
             const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This removes the transaction and any attached files.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
             if (ok) {
-                await api.del(`/api/transactions/${tx.id}`);
+                await api.del(spaceUrl(`/transactions/${tx.id}`));
                 ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
                 app.refresh();
             }
@@ -633,13 +659,13 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
         const q = `?today=${encodeURIComponent(todayYMD())}`;
         try {
             if (isResume) {
-                await api.post(`/api/recurring/${rule.id}/resume${q}`, payload);
+                await api.post(spaceUrl(`/recurring/${rule.id}/resume${q}`), payload);
                 ui.toast('Recurring rule resumed', { tone: 'green', icon: 'play' });
             } else if (isEdit) {
-                await api.put(`/api/recurring/${rule.id}${q}`, payload);
+                await api.put(spaceUrl(`/recurring/${rule.id}${q}`), payload);
                 ui.toast('Recurring rule saved', { tone: 'green', icon: 'circle-check' });
             } else {
-                await api.post(`/api/recurring${q}`, payload);
+                await api.post(spaceUrl(`/recurring${q}`), payload);
                 ui.toast('Recurring rule created', { tone: 'green', icon: 'circle-check' });
             }
             m.close();
@@ -833,7 +859,7 @@ function openImportModal() {
             if (!transactions.length) return;
             goBtn.disabled = true;
             try {
-                const res = await api.post('/api/import/transactions', { transactions, skipDuplicates });
+                const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates });
                 m.close();
                 ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { tone: 'green', icon: 'circle-check', timeout: 5000 });
                 app.refresh();
@@ -846,9 +872,16 @@ function openImportModal() {
 }
 
 const pages = {
+    ...authUI.pages,
     overview: {
         nav: ['Overview', 'layout-dashboard'],
         render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Overview</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
             return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
                 <div class="mb-5 flex flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
@@ -862,6 +895,7 @@ const pages = {
             </div>`;
         },
         async mount(el) {
+            if (!state.spaceId) return;
             if (!state.cycle) await loadCycle();
             el.querySelector('[data-cycle-host]').innerHTML = cycleBar(state.cycle);
             ui.icons(el);
@@ -873,7 +907,7 @@ const pages = {
                 today: todayYMD(),
                 tzOffset: String(tzOffset()),
             });
-            const data = await api.get(`/api/transactions?${params}`);
+            const data = await api.get(spaceUrl(`/transactions?${params}`));
             state.currency = data.currency;
 
             const curHost = el.querySelector('[data-cur-host]');
@@ -909,6 +943,7 @@ const pages = {
                     ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
                     <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
+                            ${userAvatar(tx.userId, 'size-5 text-[10px]')}
                             <span class="truncate text-sm font-medium text-text">${ui.esc(tx.name)}</span>
                             ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
                             ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
@@ -1006,6 +1041,12 @@ const pages = {
         nav: ['Transactions', 'receipt-text'],
         away: null,
         render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Transactions</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
             return `<div class="flex h-full min-h-0 flex-col gap-4">
                 <div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Transactions</h1>
@@ -1023,6 +1064,7 @@ const pages = {
             </div>`;
         },
         async mount(el) {
+            if (!state.spaceId) return;
             this.away = new AbortController();
             if (!state.cycle) await loadCycle();
             const tv = state.txView;
@@ -1044,6 +1086,7 @@ const pages = {
                     type: tv.type,
                     category: tv.category,
                     tag: tv.tag,
+                    user: tv.user,
                     q: tv.search,
                     sortBy: tv.sortBy,
                     sortDir: tv.sortDir,
@@ -1054,7 +1097,7 @@ const pages = {
                     params.set('start', state.cycle.startDate);
                     params.set('end', state.cycle.endDate);
                 }
-                const data = await api.get(`/api/transactions?${params}`);
+                const data = await api.get(spaceUrl(`/transactions?${params}`));
                 lastData = data;
                 state.currency = data.currency;
                 tv.items = data.transactions;
@@ -1071,8 +1114,9 @@ const pages = {
             const drawToolbar = (data) => {
                 const tb = el.querySelector('[data-tx-toolbar]');
                 const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
-                const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.search;
+                const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.user || tv.search;
                 const sortVal = `${tv.sortBy}:${tv.sortDir}`;
+                const members = currentSpace()?.members || [];
                 tb.innerHTML = `
                     <div class="min-w-56 flex-1">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div>
                     ${ui.tonePills({ name: 'tx-type-filter', value: tv.type, options: [
@@ -1082,6 +1126,7 @@ const pages = {
                     ] })}
                     ${ui.select({ name: 'tx-cat-filter', value: tv.category, pill: true, size: 'sm', searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...allCats.map((c) => ({ value: c, label: c, dot: catTone(c) }))] })}
                     ${data.availableTags.length ? ui.select({ name: 'tx-tag-filter', value: tv.tag, pill: true, size: 'sm', searchable: true, icon: 'tag', placeholder: 'Tag', options: [{ value: '', label: 'All tags' }, ...data.availableTags.map((t) => ({ value: t, label: t }))] }) : ''}
+                    ${members.length > 1 ? ui.select({ name: 'tx-user-filter', value: tv.user, pill: true, size: 'sm', icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))] }) : ''}
                     ${ui.select({ name: 'tx-sort', value: sortVal, pill: true, size: 'sm', icon: 'arrow-down-up', options: [
                         { value: 'date:desc', label: 'Newest first' },
                         { value: 'date:asc', label: 'Oldest first' },
@@ -1138,6 +1183,7 @@ const pages = {
                             <td class="px-3 py-2.5">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
                                     <span class="flex items-center gap-1.5">
+                                        ${userAvatar(tx.userId, 'size-5 text-[10px]')}
                                         <span class="font-medium text-text">${ui.esc(tx.name)}</span>
                                         ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
                                         ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
@@ -1168,7 +1214,7 @@ const pages = {
                 { icon: 'eye', label: 'Details', onSelect: () => openTransactionDetail(tx) },
                 { icon: 'pencil', label: 'Edit', onSelect: () => openTransactionModal({ tx }) },
                 { icon: 'copy', label: 'Duplicate', onSelect: async () => {
-                    await api.post('/api/transactions', { type: tx.type, amount: tx.amount, currency: tx.currency, name: tx.name, category: tx.category, tags: tx.tags, notes: tx.notes, date: buildTxTimestamp(todayYMD()) });
+                    await api.post(spaceUrl('/transactions'), { type: tx.type, amount: tx.amount, currency: tx.currency, name: tx.name, category: tx.category, tags: tx.tags, notes: tx.notes, date: buildTxTimestamp(todayYMD()) });
                     ui.toast('Transaction duplicated', { tone: 'green', icon: 'copy' });
                     fetchAndDraw();
                 } },
@@ -1176,7 +1222,7 @@ const pages = {
                 { icon: 'trash-2', label: 'Delete', danger: true, onSelect: async () => {
                     const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This permanently deletes the transaction and its attachments.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
                     if (ok) {
-                        await api.del(`/api/transactions/${tx.id}`);
+                        await api.del(spaceUrl(`/transactions/${tx.id}`));
                         tv.selected.delete(tx.id);
                         ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
                         fetchAndDraw();
@@ -1197,6 +1243,7 @@ const pages = {
                 else if (name === 'tx-type-filter') { tv.type = value; fetchAndDraw(); }
                 else if (name === 'tx-cat-filter') { tv.category = value; fetchAndDraw(); }
                 else if (name === 'tx-tag-filter') { tv.tag = value; fetchAndDraw(); }
+                else if (name === 'tx-user-filter') { tv.user = value; fetchAndDraw(); }
                 else if (name === 'tx-sort') { const [by, dir] = value.split(':'); tv.sortBy = by; tv.sortDir = dir; fetchAndDraw(); }
                 else if (name === 'tx-search') {
                     tv.search = value;
@@ -1204,7 +1251,7 @@ const pages = {
                     searchTimer = setTimeout(() => fetchAndDraw(), 180);
                 } else if (name === 'bulk-cat' && value) {
                     const ids = [...tv.selected];
-                    await api.post('/api/transactions/bulk/category', { ids, category: value });
+                    await api.post(spaceUrl('/transactions/bulk/category'), { ids, category: value });
                     tv.selected.clear();
                     ui.toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'}`, { tone: 'green', icon: 'circle-check' });
                     fetchAndDraw();
@@ -1243,13 +1290,13 @@ const pages = {
             });
 
             ui.on('tx-filter-cat', (b) => { tv.category = b.dataset.cat; fetchAndDraw(); });
-            ui.on('tx-clear-filters', () => { tv.type = 'all'; tv.category = ''; tv.tag = ''; tv.search = ''; fetchAndDraw(); });
+            ui.on('tx-clear-filters', () => { tv.type = 'all'; tv.category = ''; tv.tag = ''; tv.user = ''; tv.search = ''; fetchAndDraw(); });
             ui.on('tx-bulk-clear', () => { tv.selected.clear(); if (lastData) drawTable(lastData); drawBulk(); });
             ui.on('tx-bulk-delete', async () => {
                 const ids = [...tv.selected];
                 const { ok } = await ui.confirm({ title: `Delete ${ids.length} transactions?`, message: 'All selected transactions and their attachments will be deleted.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
                 if (ok) {
-                    await api.post('/api/transactions/bulk/delete', { ids });
+                    await api.post(spaceUrl('/transactions/bulk/delete'), { ids });
                     tv.selected.clear();
                     ui.toast(`Deleted ${ids.length} transactions`, { tone: 'red', icon: 'trash-2' });
                     fetchAndDraw();
@@ -1264,6 +1311,12 @@ const pages = {
     recurring: {
         nav: ['Recurring', 'repeat'],
         render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Recurring</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
             return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
                 <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <h1 class="font-display text-2xl text-text">Recurring</h1>
@@ -1276,8 +1329,9 @@ const pages = {
             </div>`;
         },
         async mount(el) {
+            if (!state.spaceId) return;
             const draw = async () => {
-                const rules = await api.get(`/api/recurring?today=${encodeURIComponent(todayYMD())}`);
+                const rules = await api.get(spaceUrl(`/recurring?today=${encodeURIComponent(todayYMD())}`));
                 const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
@@ -1289,7 +1343,7 @@ const pages = {
                     <header class="flex items-start gap-3">
                         ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
                         <div class="min-w-0 flex-1">
-                            <h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3>
+                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-5 text-[10px]')}<h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
                             <div class="mt-1 flex flex-wrap items-center gap-1.5">${ui.chip(r.category, { tone: catTone(r.category) })}${ui.status(r.active ? 'Active' : 'Paused', r.active ? 'green' : 'neutral')}</div>
                         </div>
                         <span class="shrink-0 font-mono text-base font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
@@ -1314,7 +1368,7 @@ const pages = {
                 host.onclick = async (e) => {
                     const pauseBtn = e.target.closest('[data-rec-pause]');
                     if (pauseBtn) {
-                        await api.post(`/api/recurring/${pauseBtn.dataset.recPause}/pause`, {});
+                        await api.post(spaceUrl(`/recurring/${pauseBtn.dataset.recPause}/pause`), {});
                         ui.toast('Rule paused; past transactions preserved', { tone: 'neutral', icon: 'pause' });
                         draw();
                         return;
@@ -1345,7 +1399,7 @@ const pages = {
                         });
                         if (ok) {
                             const delHist = modalEl.querySelector('[data-name="del-history"]')?.getAttribute('aria-checked') === 'true';
-                            await api.del(`/api/recurring/${r.id}?deleteHistory=${delHist}`);
+                            await api.del(spaceUrl(`/recurring/${r.id}?deleteHistory=${delHist}`));
                             ui.toast('Recurring rule deleted', { tone: 'red', icon: 'trash-2' });
                             draw();
                         }
@@ -1367,6 +1421,12 @@ const pages = {
     analysis: {
         nav: ['Analysis', 'chart-line'],
         render() {
+            if (!state.spaceId) {
+                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
+                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Analysis</h1></div>
+                    ${noSpaceEmpty()}
+                </div>`;
+            }
             return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
                 <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-3">
@@ -1385,6 +1445,7 @@ const pages = {
             </div>`;
         },
         async mount(el) {
+            if (!state.spaceId) return;
             const draw = async () => {
                 const params = new URLSearchParams({
                     period: state.analysis.period,
@@ -1393,7 +1454,7 @@ const pages = {
                     today: todayYMD(),
                     tzOffset: String(tzOffset()),
                 });
-                const data = await api.get(`/api/analysis?${params}`);
+                const data = await api.get(spaceUrl(`/analysis?${params}`));
                 state.currency = data.currency;
 
                 const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
@@ -1513,6 +1574,7 @@ const pages = {
         nav: ['Settings', 'settings'],
         render() {
             const cfg = state.config;
+            const hasSpace = Boolean(state.spaceId && cfg);
             const settingRow = (label, hint, control) => `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
             const catChips = (list, type, protectedName) => list.map((c) => ui.chip(c, {
                 tone: catTone(c),
@@ -1520,9 +1582,15 @@ const pages = {
             })).join('');
 
             return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Settings</h1></div>
+                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <h1 class="font-display text-2xl text-text">Settings</h1>
+                        ${state.me ? ui.chip(state.me.username, { icon: 'user-round' }) : ''}
+                    </div>
+                    ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
+                </div>
                 <div class="grid items-start gap-4 lg:grid-cols-2">
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
+                    ${hasSpace ? `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                         <h2 class="font-display text-[16px] font-medium text-text">General & Billing Cycle</h2>
                         ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
                         ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
@@ -1567,15 +1635,22 @@ const pages = {
                             ${ui.button('Full ZIP Backup', { icon: 'archive', variant: 'primary', action: 'exp-zip' })}
                             ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
                         </div>
-                    </section>
+                    </section>` : `<section class="${ui.cls.panel} flex flex-col gap-4 p-5 lg:col-span-2">
+                        <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
+                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
+                    </section>`}
+
+                    ${authUI.renderPasswordPanel()}
+                    ${authUI.renderMFAPanel(state.me)}
+                    ${authUI.renderTokensPanel()}
                 </div>
             </div>`;
         },
-        mount(el) {
+        async mount(el) {
             const saveConfig = async (patch) => {
                 const next = { ...state.config, ...patch };
                 try {
-                    state.config = await api.put('/api/config', next);
+                    state.config = await api.put(spaceUrl('/config'), next);
                     state.currency = state.config.defaultCurrency;
                     await loadCycle();
                     ui.toast('Settings saved', { tone: 'green', icon: 'circle-check', timeout: 2000 });
@@ -1600,8 +1675,8 @@ const pages = {
                     const fd = new FormData();
                     fd.append('file', file);
                     try {
-                        const res = await api.req('/api/import/backup', { method: 'POST', body: fd });
-                        state.config = await api.get('/api/config');
+                        const res = await api.req(spaceUrl('/import/backup'), { method: 'POST', body: fd });
+                        state.config = await api.get(spaceUrl('/config'));
                         state.currency = state.config.defaultCurrency;
                         await loadCycle();
                         ui.toast(`Restored ${res.imported} transactions from backup`, { tone: 'green', icon: 'circle-check' });
@@ -1634,9 +1709,13 @@ const pages = {
                 app.refresh();
             });
             ui.on('open-import', () => openImportModal());
-            ui.on('exp-csv', () => { location.href = `/api/export/csv?today=${encodeURIComponent(todayYMD())}&tzOffset=${tzOffset()}`; });
-            ui.on('exp-json', () => { location.href = `/api/export/json?today=${encodeURIComponent(todayYMD())}`; });
-            ui.on('exp-zip', () => { location.href = '/api/export/backup'; });
+            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?today=${encodeURIComponent(todayYMD())}&tzOffset=${tzOffset()}`); });
+            ui.on('exp-json', () => { location.href = spaceUrl(`/export/json?today=${encodeURIComponent(todayYMD())}`); });
+            ui.on('exp-zip', () => { location.href = spaceUrl('/export/backup'); });
+
+            authUI.mountPasswordPanel(el);
+            authUI.mountMFAPanel(el, () => app.refresh());
+            await authUI.mountTokensPanel(el);
         },
     },
 };
@@ -1644,8 +1723,12 @@ const pages = {
 const app = {
     current: null,
     param: '',
+    signingOut: false,
 
     async boot() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
         ui.initDelegation();
         ui.tooltip.init();
         ui.initScrollObserver();
@@ -1653,34 +1736,132 @@ const app = {
         ui.cursor.init();
         ui.caret.init();
 
-        ui.on('tx-add', () => openTransactionModal());
+        ui.on('tx-add', () => { if (state.spaceId) openTransactionModal(); });
         ui.on('cycle-prev', () => shiftCycle(-1));
         ui.on('cycle-next', () => shiftCycle(1));
         ui.on('cycle-today', async () => { await loadCycle(); app.refresh(); });
+        ui.on('sign-out', async () => {
+            try { await api.post('/api/auth/logout', {}); } catch {}
+            state.me = null;
+            state.spaceId = '';
+            state.config = null;
+            state.cycle = null;
+            location.hash = '#/login';
+        });
 
-        const [cfg, curs] = await Promise.all([api.get('/api/config'), api.get('/api/currencies')]);
-        state.config = cfg;
-        state.currencies = curs;
-        state.currency = cfg.defaultCurrency;
-        await loadCycle();
+        document.getElementById('space-switcher').addEventListener('ui-change', async (e) => {
+            if (e.detail.name === 'active-space' && e.detail.value !== state.spaceId) {
+                await app.selectSpace(e.detail.value);
+                app.refresh();
+            }
+        });
 
         window.addEventListener('hashchange', () => app.route());
         window.addEventListener('themechange', () => pages[app.current]?.theme?.(document.getElementById('view')));
-        app.route();
+
+        await app.afterAuth({ preserveHash: true });
+    },
+
+    async signedOut() {
+        if (app.signingOut) return;
+        app.signingOut = true;
+        state.me = null;
+        state.spaceId = '';
+        state.config = null;
+        state.cycle = null;
+        try {
+            const res = await fetch('/api/auth/setup');
+            const { pending } = await res.json();
+            const target = pending ? '#/setup' : '#/login';
+            if (location.hash === target) app.route();
+            else location.hash = target;
+        } catch {
+            location.hash = '#/login';
+        } finally {
+            app.signingOut = false;
+        }
+    },
+
+    async selectSpace(id) {
+        state.spaceId = id || '';
+        state.txView.user = '';
+        state.txView.selected.clear();
+        try { if (state.spaceId) localStorage.setItem('expenseowl.space', state.spaceId); } catch {}
+        if (!state.spaceId) {
+            state.config = null;
+            state.cycle = null;
+            return;
+        }
+        state.config = await api.get(spaceUrl('/config'));
+        state.currency = state.config.defaultCurrency;
+        await loadCycle();
+    },
+
+    async afterAuth({ preserveHash = false } = {}) {
+        let me;
+        try {
+            me = await api.get('/api/auth/me');
+        } catch {
+            return;
+        }
+        state.me = me;
+        if (me.admin) {
+            state.spaceId = '';
+            state.config = null;
+            state.cycle = null;
+            const cur = location.hash.replace(/^#\/?/, '').split('/')[0];
+            if (!preserveHash || !pages[cur]?.admin) {
+                const target = '#/admin-users';
+                if (location.hash === target) app.route();
+                else location.hash = target;
+            } else {
+                app.route();
+            }
+            return;
+        }
+
+        state.currencies = await api.get('/api/currencies');
+        let saved = '';
+        try { saved = localStorage.getItem('expenseowl.space') || ''; } catch {}
+        const match = me.spaces.find((s) => s.id === saved) || me.spaces[0];
+        await app.selectSpace(match?.id || '');
+
+        const cur = location.hash.replace(/^#\/?/, '').split('/')[0];
+        if (!preserveHash || !pages[cur] || pages[cur].bare || pages[cur].admin) {
+            const target = '#/overview';
+            if (location.hash === target) app.route();
+            else location.hash = target;
+        } else {
+            app.route();
+        }
     },
 
     route() {
-        const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
-        if (app.current) pages[app.current].leave?.();
-        app.current = pages[name] ? name : 'overview';
+        const [rawName, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+        if (app.current) pages[app.current]?.leave?.();
+
+        let name = rawName;
+        if (!state.me) {
+            if (!pages[name]?.bare) name = 'login';
+        } else if (state.me.admin) {
+            if (!pages[name]?.admin) name = 'admin-users';
+        } else {
+            if (!pages[name] || pages[name].bare || pages[name].admin) name = 'overview';
+        }
+
+        app.current = name;
         app.param = decodeURIComponent(rest.join('/'));
+        const page = pages[app.current];
+        const header = document.querySelector('body > header');
+        header.classList.toggle('hidden', Boolean(page.bare));
+
         const old = document.getElementById('view');
         const el = old.cloneNode(false);
         old.replaceWith(el);
         ui.popover.close();
         ui.tooltip.hide();
-        el.innerHTML = pages[app.current].render();
-        pages[app.current].mount?.(el);
+        el.innerHTML = page.render();
+        page.mount?.(el);
         app.renderNav();
         ui.icons(el);
     },
@@ -1690,11 +1871,41 @@ const app = {
     },
 
     renderNav() {
+        const page = pages[app.current];
+        if (page?.bare || !state.me) return;
+
+        const brand = document.getElementById('brand-link');
+        brand.href = state.me.admin ? '#/admin-users' : '#/overview';
+
+        const switcher = document.getElementById('space-switcher');
+        if (!state.me.admin && state.me.spaces.length > 1) {
+            switcher.classList.remove('hidden');
+            switcher.innerHTML = ui.select({
+                name: 'active-space',
+                value: state.spaceId,
+                pill: true,
+                size: 'sm',
+                collapse: true,
+                icon: currentSpace()?.kind === 'shared' ? 'users' : 'user-round',
+                options: state.me.spaces.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    icon: s.kind === 'shared' ? 'users' : 'user-round',
+                    hint: s.kind === 'shared' ? `${s.members.length} members` : 'Personal ledger',
+                })),
+            });
+            ui.icons(switcher);
+        } else {
+            switcher.classList.add('hidden');
+            switcher.innerHTML = '';
+        }
+
         const nav = document.getElementById('nav');
-        nav.innerHTML = Object.entries(pages).filter(([, p]) => p.nav).map(([key, p]) => {
+        const isAdmin = Boolean(state.me.admin);
+        nav.innerHTML = Object.entries(pages).filter(([, p]) => p.nav && Boolean(p.admin) === isAdmin).map(([key, p]) => {
             const on = app.current === key;
             const [label, icon] = p.nav;
-            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-3 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
+            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
         }).join('');
         ui.icons(nav);
     },

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"archive/zip"
+	"cmp"
 	"encoding/csv"
 	"encoding/json/v2"
 	"fmt"
@@ -14,19 +15,20 @@ import (
 	"uuid"
 )
 
-func (s *Store) ExportCSV(w io.Writer, q TransactionQuery, todayYMD string) error {
-	res, err := s.ListTransactions(q, todayYMD)
+func (s *Store) ExportCSV(spaceID string, w io.Writer, q TransactionQuery, todayYMD string) error {
+	res, err := s.ListTransactions(spaceID, q, todayYMD)
 	if err != nil {
 		return err
 	}
 	cw := csv.NewWriter(w)
-	header := []string{"id", "date", "type", "amount", "currency", "name", "category", "tags", "notes", "recurringId"}
+	header := []string{"id", "userId", "date", "type", "amount", "currency", "name", "category", "tags", "notes", "recurringId"}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
 	for _, tx := range res.Transactions {
 		row := []string{
 			tx.ID,
+			tx.UserID,
 			tx.Date.UTC().Format(time.RFC3339),
 			tx.Type,
 			strconv.FormatFloat(tx.Amount, 'f', 2, 64),
@@ -45,7 +47,15 @@ func (s *Store) ExportCSV(w io.Writer, q TransactionQuery, todayYMD string) erro
 	return cw.Error()
 }
 
-func (s *Store) ExportJSON(todayYMD string) (ExportBundle, error) {
+func (s *Store) ExportJSON(spaceID, todayYMD string) (ExportBundle, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return ExportBundle{}, err
+	}
+	return sp.exportJSON(todayYMD)
+}
+
+func (s *spaceStore) exportJSON(todayYMD string) (ExportBundle, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.materializeLocked(todayYMD); err != nil {
@@ -63,7 +73,15 @@ func (s *Store) ExportJSON(todayYMD string) (ExportBundle, error) {
 	}, nil
 }
 
-func (s *Store) ExportBackupZIP(w io.Writer) error {
+func (s *Store) ExportBackupZIP(spaceID string, w io.Writer) error {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return err
+	}
+	return sp.exportBackupZIP(w)
+}
+
+func (s *spaceStore) exportBackupZIP(w io.Writer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	zw := zip.NewWriter(w)
@@ -120,7 +138,15 @@ func (s *Store) ExportBackupZIP(w io.Writer) error {
 	return zw.Close()
 }
 
-func (s *Store) ImportTransactions(req ImportRequest) (ImportResult, error) {
+func (s *Store) ImportTransactions(spaceID, userID string, req ImportRequest) (ImportResult, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	return sp.importTransactions(userID, req)
+}
+
+func (s *spaceStore) importTransactions(userID string, req ImportRequest) (ImportResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -162,6 +188,7 @@ func (s *Store) ImportTransactions(req ImportRequest) (ImportResult, error) {
 			continue
 		}
 		tx.ID = uuid.NewV7().String()
+		tx.UserID = cmp.Or(strings.TrimSpace(tx.UserID), userID)
 		tx.Attachments = []Attachment{}
 		y := tx.Date.Year()
 		txs, err := loadYear(y)
@@ -182,7 +209,15 @@ func (s *Store) ImportTransactions(req ImportRequest) (ImportResult, error) {
 	return res, nil
 }
 
-func (s *Store) RestoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, error) {
+func (s *Store) RestoreBackupZIP(spaceID string, r io.ReaderAt, size int64) (ImportResult, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	return sp.restoreBackupZIP(r, size)
+}
+
+func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

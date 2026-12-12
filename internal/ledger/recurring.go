@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -114,16 +115,28 @@ func occurrenceAt(start time.Time, interval string, intervalDays, step int) time
 	}
 }
 
-func (s *Store) ListRecurringRules(todayYMD string) ([]RecurringRule, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.materializeLocked(todayYMD); err != nil {
+func (s *Store) ListRecurringRules(spaceID, todayYMD string) ([]RecurringRule, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
 		return nil, err
 	}
-	return cloneConfig(s.cfg).RecurringRules, nil
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if err := sp.materializeLocked(todayYMD); err != nil {
+		return nil, err
+	}
+	return cloneConfig(sp.cfg).RecurringRules, nil
 }
 
-func (s *Store) CreateRecurringRule(rule RecurringRule, todayYMD string) (RecurringRule, error) {
+func (s *Store) CreateRecurringRule(spaceID string, rule RecurringRule, todayYMD string) (RecurringRule, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return RecurringRule{}, err
+	}
+	return sp.createRecurringRule(rule, todayYMD)
+}
+
+func (s *spaceStore) createRecurringRule(rule RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := validateRecurringRule(&rule, s.cfg); err != nil {
@@ -146,7 +159,15 @@ func (s *Store) CreateRecurringRule(rule RecurringRule, todayYMD string) (Recurr
 	return rule, nil
 }
 
-func (s *Store) UpdateRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+func (s *Store) UpdateRecurringRule(spaceID, id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return RecurringRule{}, err
+	}
+	return sp.updateRecurringRule(id, next, todayYMD)
+}
+
+func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
@@ -158,6 +179,7 @@ func (s *Store) UpdateRecurringRule(id string, next RecurringRule, todayYMD stri
 		return RecurringRule{}, err
 	}
 	next.ID = existing.ID
+	next.UserID = cmp.Or(existing.UserID, next.UserID)
 	if next.StartDate != existing.StartDate {
 		next.LastGeneratedDate = ""
 	} else {
@@ -175,7 +197,15 @@ func (s *Store) UpdateRecurringRule(id string, next RecurringRule, todayYMD stri
 	return s.cfg.RecurringRules[idx], nil
 }
 
-func (s *Store) PauseRecurringRule(id string) (RecurringRule, error) {
+func (s *Store) PauseRecurringRule(spaceID, id string) (RecurringRule, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return RecurringRule{}, err
+	}
+	return sp.pauseRecurringRule(id)
+}
+
+func (s *spaceStore) pauseRecurringRule(id string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
@@ -189,17 +219,27 @@ func (s *Store) PauseRecurringRule(id string) (RecurringRule, error) {
 	return s.cfg.RecurringRules[idx], nil
 }
 
-func (s *Store) ResumeRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+func (s *Store) ResumeRecurringRule(spaceID, id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return RecurringRule{}, err
+	}
+	return sp.resumeRecurringRule(id, next, todayYMD)
+}
+
+func (s *spaceStore) resumeRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
 	if idx < 0 {
 		return RecurringRule{}, ErrNotFound
 	}
+	existing := s.cfg.RecurringRules[idx]
 	if err := validateRecurringRule(&next, s.cfg); err != nil {
 		return RecurringRule{}, err
 	}
 	next.ID = id
+	next.UserID = cmp.Or(existing.UserID, next.UserID)
 	next.Active = true
 	next.LastGeneratedDate = ""
 	s.cfg.RecurringRules[idx] = next
@@ -212,7 +252,15 @@ func (s *Store) ResumeRecurringRule(id string, next RecurringRule, todayYMD stri
 	return s.cfg.RecurringRules[idx], nil
 }
 
-func (s *Store) DeleteRecurringRule(id string, deleteHistory bool) error {
+func (s *Store) DeleteRecurringRule(spaceID, id string, deleteHistory bool) error {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return err
+	}
+	return sp.deleteRecurringRule(id, deleteHistory)
+}
+
+func (s *spaceStore) deleteRecurringRule(id string, deleteHistory bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
@@ -254,13 +302,17 @@ func (s *Store) DeleteRecurringRule(id string, deleteHistory bool) error {
 	return nil
 }
 
-func (s *Store) MaterializeRecurring(todayYMD string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.materializeLocked(todayYMD)
+func (s *Store) MaterializeRecurring(spaceID, todayYMD string) error {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return err
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.materializeLocked(todayYMD)
 }
 
-func (s *Store) materializeLocked(todayYMD string) error {
+func (s *spaceStore) materializeLocked(todayYMD string) error {
 	if todayYMD == "" {
 		todayYMD = time.Now().UTC().Format("2006-01-02")
 	}
@@ -368,6 +420,7 @@ func (s *Store) materializeLocked(todayYMD string) error {
 				}
 				tx := Transaction{
 					ID:          uuid.NewV7().String(),
+					UserID:      rule.UserID,
 					Type:        rule.Type,
 					Amount:      rule.Amount,
 					Currency:    rule.Currency,
@@ -399,7 +452,7 @@ func (s *Store) materializeLocked(todayYMD string) error {
 	return nil
 }
 
-func (s *Store) updateRecurringTransactionsLocked(existing, updated Transaction, scope string) (Transaction, error) {
+func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transaction, scope string) (Transaction, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
 		return Transaction{}, err

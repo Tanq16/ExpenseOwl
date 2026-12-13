@@ -556,7 +556,7 @@ const authUI = {
                             ${ui.avatar(u.username, authUI.userTone(u.username), 'size-9 text-sm')}
                             <div class="min-w-0 flex-1">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <span class="font-medium text-text">${ui.esc(u.username)}</span>
+                                    <span class="${ui.cls.rowText} min-w-0 font-medium text-text">${ui.esc(u.username)}</span>
                                     ${u.locked ? ui.chip('Locked', { tone: 'red', icon: 'lock' }) : ''}
                                     ${u.mfaEnabled ? ui.chip('2FA', { tone: 'green', icon: 'shield-check' }) : ''}
                                     ${u.mustChangePassword ? ui.chip('Temp password', { tone: 'yellow', icon: 'key-round' }) : ''}
@@ -713,7 +713,7 @@ const authUI = {
                             <header class="flex items-start gap-3">
                                 ${ui.tile(shared ? 'users' : 'user-round', shared ? 'mauve' : 'sapphire')}
                                 <div class="min-w-0 flex-1">
-                                    <h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(sp.name)}</h3>
+                                    <h3 data-tip="${ui.esc(sp.name)}" data-tip-truncate class="truncate font-display text-[16px] font-medium text-text">${ui.esc(sp.name)}</h3>
                                     <div class="mt-1 flex items-center gap-1.5">
                                         ${ui.chip(shared ? 'Shared' : 'Personal', { tone: shared ? 'mauve' : 'neutral' })}
                                         <span class="font-mono text-[11px] text-overlay1">${ui.esc(sp.id.slice(0, 8))}</span>
@@ -727,7 +727,7 @@ const authUI = {
                                     ${sp.members.map((m) => `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 ${shared ? 'pr-1' : 'pr-2.5'} py-1 pl-1 text-xs font-medium text-text">
                                         ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
                                         <span>${ui.esc(m.username)}</span>
-                                        ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red"><i data-lucide="x" class="size-3"></i></button>` : ''}
+                                        ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red ${ui.cls.focus}"><i data-lucide="x" class="size-3"></i></button>` : ''}
                                     </span>`).join('')}
                                 </div>
                             </section>

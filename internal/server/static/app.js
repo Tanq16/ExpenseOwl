@@ -64,6 +64,7 @@ const api = {
     get: (url) => api.req(url),
     post: (url, data) => api.req(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
     put: (url, data) => api.req(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    patch: (url, data) => api.req(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
     del: (url) => api.req(url, { method: 'DELETE' }),
 };
 
@@ -150,7 +151,7 @@ const categoryOptions = (keep = '') => [...new Set([...state.config.categories, 
 
 async function saveConfig(patch) {
     try {
-        state.config = await api.put(spaceUrl('/config'), { ...state.config, ...patch });
+        state.config = await api.patch(spaceUrl('/config'), patch);
         return true;
     } catch (err) {
         ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
@@ -159,7 +160,7 @@ async function saveConfig(patch) {
 }
 
 async function createCategory(name) {
-    if (!(await saveConfig({ categories: [...state.config.categories, name] }))) return null;
+    if (!(await saveConfig({ addCategories: [name] }))) return null;
     const saved = state.config.categories.find((c) => c.toLowerCase() === name.toLowerCase()) || name;
     ui.toast(`Added category ${saved}`, { tone: 'green', icon: 'circle-check', timeout: 2000 });
     return catOption(saved);
@@ -588,7 +589,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             ...existingAttachments.map((a) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
                     <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
-                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} text-left text-text hover:text-blue">${ui.esc(a.filename)}</button>
+                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} rounded-lg text-left text-text hover:text-blue ${ui.cls.focus}">${ui.esc(a.filename)}</button>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-att-del="${ui.esc(a.id)}"` })}
                 </li>`),
@@ -987,7 +988,7 @@ function openImportModal() {
         const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (ymd) return buildTxTimestamp(s);
         const parsed = new Date(s);
-        return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+        return Number.isNaN(parsed.getTime()) ? null : buildTxTimestamp(ui.ymd(parsed));
     };
 
     const buildMappedTransactions = () => {
@@ -1200,7 +1201,7 @@ const pages = {
 
             const recent = data.transactions.slice(0, 10);
             const recentHtml = recent.length
-                ? `<ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
+                ? `<ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
                     ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
                     <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
@@ -1222,7 +1223,7 @@ const pages = {
                     <ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:overflow-y-auto">${catEntries.map(([cat, total]) => {
                         const pct = data.totalExpense > 0 ? (total / data.totalExpense) * 100 : 0;
                         const tone = catTone(cat);
-                        return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50">
+                        return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
                             ${ui.dot(tone)}
                             <span class="min-w-0 flex-1 ${ui.cls.rowText} text-sm text-text">${ui.esc(cat)}</span>
                             <span class="font-mono text-xs text-overlay1 tabular-nums">${pct.toFixed(1)}%</span>
@@ -1518,10 +1519,10 @@ const pages = {
                         return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
                             <td class="px-3 py-2.5">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
                             <td class="px-3 py-2.5">
-                                <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
+                                <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full min-w-0 rounded-lg text-left ${ui.cls.focus}">
                                     <span class="flex items-center gap-1.5">
                                         ${userAvatar(tx.userId, 'size-6 text-xs')}
-                                        <span class="font-medium text-text">${ui.esc(tx.name)}</span>
+                                        <span class="min-w-0 font-medium text-text wrap-anywhere">${ui.esc(tx.name)}</span>
                                         ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
                                         ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
                                     </span>
@@ -1696,7 +1697,7 @@ const pages = {
                     <header class="flex items-start gap-3">
                         ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
                         <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-6 text-xs')}<h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
+                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-6 text-xs')}<h3 data-tip="${ui.esc(r.name)}" data-tip-truncate class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
                             <div class="mt-1 flex flex-wrap items-center gap-1.5">${ui.chip(r.category, { tone: catTone(r.category) })}${ui.status(r.active ? 'Active' : 'Paused', r.active ? 'green' : 'neutral')}</div>
                         </div>
                         <span class="shrink-0 font-mono text-[16px] font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
@@ -2020,12 +2021,12 @@ const pages = {
                 e.preventDefault();
                 const val = e.target.querySelector('input').value.trim();
                 if (!val) return;
-                await saveSettings({ categories: [...state.config.categories, val] });
+                await saveSettings({ addCategories: [val] });
                 app.refresh();
             });
 
             ui.on('cat-del', async (b) => {
-                await saveSettings({ categories: state.config.categories.filter((c) => c !== b.dataset.value) });
+                await saveSettings({ removeCategories: [b.dataset.value] });
                 app.refresh();
             });
             ui.on('open-import', () => openImportModal());

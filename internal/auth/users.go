@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"uuid"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 func validateSpaceName(name string) string {
@@ -65,7 +67,7 @@ func (a *Auth) userViewLocked(u *User) UserView {
 	}
 }
 
-func (a *Auth) HandleAdminUsersList(w http.ResponseWriter, _ *http.Request, _ Access) {
+func (a *Auth) HandleAdminUsersList(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Lock()
 	out := make([]UserView, 0, len(a.users))
 	for _, u := range a.users {
@@ -76,7 +78,7 @@ func (a *Auth) HandleAdminUsersList(w http.ResponseWriter, _ *http.Request, _ Ac
 	}
 	a.mu.Unlock()
 	slices.SortFunc(out, func(x, y UserView) int { return cmp.Compare(x.Username, y.Username) })
-	reply(w, http.StatusOK, out)
+	httpjson.Write(w, r, http.StatusOK, out)
 }
 
 func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -87,7 +89,7 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 		SpaceName string `json:"spaceName"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
@@ -95,21 +97,21 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 	in.SpaceMode = cmp.Or(strings.TrimSpace(in.SpaceMode), "personal")
 
 	if msg := a.validateUsername(in.Username); msg != "" {
-		replyError(w, http.StatusBadRequest, msg)
+		replyError(w, r, http.StatusBadRequest, msg)
 		return
 	}
 	if in.SpaceMode != "personal" && in.SpaceMode != "existing" && in.SpaceMode != "new_shared" {
-		replyError(w, http.StatusBadRequest, "Invalid account assignment mode")
+		replyError(w, r, http.StatusBadRequest, "Invalid account assignment mode")
 		return
 	}
 	if in.SpaceMode == "new_shared" {
 		if msg := validateSpaceName(in.SpaceName); msg != "" {
-			replyError(w, http.StatusBadRequest, msg)
+			replyError(w, r, http.StatusBadRequest, msg)
 			return
 		}
 	} else if in.SpaceMode == "personal" && in.SpaceName != "" {
 		if msg := validateSpaceName(in.SpaceName); msg != "" {
-			replyError(w, http.StatusBadRequest, msg)
+			replyError(w, r, http.StatusBadRequest, msg)
 			return
 		}
 	}
@@ -119,14 +121,14 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 	if err := a.hashed(r.Context(), func() {
 		pwHash = hashPassword(tempPw)
 	}); err != nil {
-		replyError(w, http.StatusServiceUnavailable, "Request canceled")
+		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
 	a.mu.Lock()
 	if a.findUserByUsernameLocked(in.Username) != nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusConflict, "That username already exists")
+		replyError(w, r, http.StatusConflict, "That username already exists")
 		return
 	}
 	var targetSpace *Space
@@ -134,7 +136,7 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 		targetSpace = a.spaces[in.SpaceID]
 		if targetSpace == nil || targetSpace.Kind != SpaceShared {
 			a.mu.Unlock()
-			replyError(w, http.StatusBadRequest, "Selected shared account was not found")
+			replyError(w, r, http.StatusBadRequest, "Selected shared account was not found")
 			return
 		}
 	}
@@ -180,21 +182,21 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 	if err := a.saveFileLocked("users.json"); err != nil {
 		rollbackCreate()
 		a.mu.Unlock()
-		a.failSave(w, "users.json", err)
+		a.failSave(w, r, "users.json", err)
 		return
 	}
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		rollbackCreate()
 		a.saveLogged("users.json")
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	view := a.userViewLocked(u)
 	a.mu.Unlock()
 
 	a.event(r, "user.created", u.Username, in.SpaceMode)
-	reply(w, http.StatusCreated, map[string]any{
+	httpjson.Write(w, r, http.StatusCreated, map[string]any{
 		"user":              view,
 		"temporaryPassword": tempPw,
 	})
@@ -206,7 +208,7 @@ func (a *Auth) HandleAdminUserResetPassword(w http.ResponseWriter, r *http.Reque
 	u := a.users[id]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
 		return
 	}
 	a.mu.Unlock()
@@ -216,7 +218,7 @@ func (a *Auth) HandleAdminUserResetPassword(w http.ResponseWriter, r *http.Reque
 	if err := a.hashed(r.Context(), func() {
 		pwHash = hashPassword(tempPw)
 	}); err != nil {
-		replyError(w, http.StatusServiceUnavailable, "Request canceled")
+		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
@@ -224,7 +226,12 @@ func (a *Auth) HandleAdminUserResetPassword(w http.ResponseWriter, r *http.Reque
 	u = a.users[id]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
+		return
+	}
+	if err := a.revokeUserSessionsSavedLocked(u.ID, ""); err != nil {
+		a.mu.Unlock()
+		a.failSave(w, r, "sessions.json", err)
 		return
 	}
 	prevHash, prevLocked, prevFailed, prevMust := u.PasswordHash, u.Locked, u.FailedAttempts, u.MustChangePassword
@@ -238,17 +245,14 @@ func (a *Auth) HandleAdminUserResetPassword(w http.ResponseWriter, r *http.Reque
 		u.FailedAttempts = prevFailed
 		u.MustChangePassword = prevMust
 		a.mu.Unlock()
-		a.failSave(w, "users.json", err)
+		a.failSave(w, r, "users.json", err)
 		return
-	}
-	if a.revokeUserSessionsLocked(u.ID, "") > 0 {
-		a.saveLogged("sessions.json")
 	}
 	name := u.Username
 	a.mu.Unlock()
 
 	a.event(r, "password.reset", name, "")
-	reply(w, http.StatusOK, map[string]string{"temporaryPassword": tempPw})
+	httpjson.Write(w, r, http.StatusOK, map[string]string{"temporaryPassword": tempPw})
 }
 
 func (a *Auth) HandleAdminUserResetMFA(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -257,7 +261,7 @@ func (a *Auth) HandleAdminUserResetMFA(w http.ResponseWriter, r *http.Request, _
 	u := a.users[id]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
 		return
 	}
 	prevSecret, prevStep := u.TOTPSecret, u.TOTPLastStep
@@ -267,7 +271,7 @@ func (a *Auth) HandleAdminUserResetMFA(w http.ResponseWriter, r *http.Request, _
 		u.TOTPSecret = prevSecret
 		u.TOTPLastStep = prevStep
 		a.mu.Unlock()
-		a.failSave(w, "users.json", err)
+		a.failSave(w, r, "users.json", err)
 		return
 	}
 	name := u.Username
@@ -283,18 +287,14 @@ func (a *Auth) HandleAdminUserRevokeSessions(w http.ResponseWriter, r *http.Requ
 	u := a.users[id]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
 		return
 	}
-	prevSessions := maps.Clone(a.sessions)
-	a.revokeUserSessionsLocked(u.ID, "")
-	if err := a.saveFileLocked("sessions.json"); err != nil {
-		a.sessions = prevSessions
+	if err := a.revokeUserSessionsSavedLocked(u.ID, ""); err != nil {
 		a.mu.Unlock()
-		a.failSave(w, "sessions.json", err)
+		a.failSave(w, r, "sessions.json", err)
 		return
 	}
-	a.dirty = false
 	name := u.Username
 	a.mu.Unlock()
 
@@ -308,7 +308,7 @@ func (a *Auth) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request, _ A
 	u := a.users[id]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
 		return
 	}
 	name := u.Username
@@ -353,14 +353,14 @@ func (a *Auth) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request, _ A
 	if err := a.saveFileLocked("users.json"); err != nil {
 		rollbackDelete()
 		a.mu.Unlock()
-		a.failSave(w, "users.json", err)
+		a.failSave(w, r, "users.json", err)
 		return
 	}
 	if err := a.saveFileLocked("sessions.json"); err != nil {
 		rollbackDelete()
 		a.saveLogged("users.json")
 		a.mu.Unlock()
-		a.failSave(w, "sessions.json", err)
+		a.failSave(w, r, "sessions.json", err)
 		return
 	}
 	if tokensChanged {
@@ -369,7 +369,7 @@ func (a *Auth) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request, _ A
 			a.saveLogged("users.json")
 			a.saveLogged("sessions.json")
 			a.mu.Unlock()
-			a.failSave(w, "tokens.json", err)
+			a.failSave(w, r, "tokens.json", err)
 			return
 		}
 	}
@@ -382,7 +382,7 @@ func (a *Auth) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request, _ A
 				a.saveLogged("tokens.json")
 			}
 			a.mu.Unlock()
-			a.failSave(w, "spaces.json", err)
+			a.failSave(w, r, "spaces.json", err)
 			return
 		}
 	}
@@ -399,7 +399,7 @@ func (a *Auth) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request, _ A
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *Auth) HandleAdminSpacesList(w http.ResponseWriter, _ *http.Request, _ Access) {
+func (a *Auth) HandleAdminSpacesList(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Lock()
 	out := make([]SpaceView, 0, len(a.spaces))
 	for _, sp := range a.spaces {
@@ -418,7 +418,7 @@ func (a *Auth) HandleAdminSpacesList(w http.ResponseWriter, _ *http.Request, _ A
 		}
 		return cmp.Compare(x.ID, y.ID)
 	})
-	reply(w, http.StatusOK, out)
+	httpjson.Write(w, r, http.StatusOK, out)
 }
 
 func (a *Auth) HandleAdminSpaceCreate(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -427,12 +427,12 @@ func (a *Auth) HandleAdminSpaceCreate(w http.ResponseWriter, r *http.Request, _ 
 		MemberIDs []string `json:"memberIds"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if msg := validateSpaceName(in.Name); msg != "" {
-		replyError(w, http.StatusBadRequest, msg)
+		replyError(w, r, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -445,7 +445,7 @@ func (a *Auth) HandleAdminSpaceCreate(w http.ResponseWriter, r *http.Request, _ 
 	}
 	if len(members) == 0 {
 		a.mu.Unlock()
-		replyError(w, http.StatusBadRequest, "Select at least one member")
+		replyError(w, r, http.StatusBadRequest, "Select at least one member")
 		return
 	}
 	sp := &Space{
@@ -458,13 +458,13 @@ func (a *Auth) HandleAdminSpaceCreate(w http.ResponseWriter, r *http.Request, _ 
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		delete(a.spaces, sp.ID)
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	view := a.spaceViewLocked(sp)
 	a.mu.Unlock()
 
-	reply(w, http.StatusCreated, view)
+	httpjson.Write(w, r, http.StatusCreated, view)
 }
 
 func (a *Auth) HandleAdminSpaceUpdate(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -473,12 +473,12 @@ func (a *Auth) HandleAdminSpaceUpdate(w http.ResponseWriter, r *http.Request, _ 
 		Name string `json:"name"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if msg := validateSpaceName(in.Name); msg != "" {
-		replyError(w, http.StatusBadRequest, msg)
+		replyError(w, r, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -486,7 +486,7 @@ func (a *Auth) HandleAdminSpaceUpdate(w http.ResponseWriter, r *http.Request, _ 
 	sp := a.spaces[id]
 	if sp == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Account not found")
+		replyError(w, r, http.StatusNotFound, "Account not found")
 		return
 	}
 	prevName := sp.Name
@@ -494,13 +494,13 @@ func (a *Auth) HandleAdminSpaceUpdate(w http.ResponseWriter, r *http.Request, _ 
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		sp.Name = prevName
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	view := a.spaceViewLocked(sp)
 	a.mu.Unlock()
 
-	reply(w, http.StatusOK, view)
+	httpjson.Write(w, r, http.StatusOK, view)
 }
 
 func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -509,7 +509,7 @@ func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request,
 		UserID string `json:"userId"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
@@ -517,18 +517,18 @@ func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request,
 	sp := a.spaces[id]
 	if sp == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Account not found")
+		replyError(w, r, http.StatusNotFound, "Account not found")
 		return
 	}
 	if sp.Kind != SpaceShared {
 		a.mu.Unlock()
-		replyError(w, http.StatusBadRequest, "Only shared accounts accept additional members")
+		replyError(w, r, http.StatusBadRequest, "Only shared accounts accept additional members")
 		return
 	}
 	u := a.users[in.UserID]
 	if u == nil || u.Admin {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "User not found")
+		replyError(w, r, http.StatusNotFound, "User not found")
 		return
 	}
 	prevPerm, existed := sp.Members[u.ID]
@@ -540,13 +540,13 @@ func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request,
 			delete(sp.Members, u.ID)
 		}
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	view := a.spaceViewLocked(sp)
 	a.mu.Unlock()
 
-	reply(w, http.StatusOK, view)
+	httpjson.Write(w, r, http.StatusOK, view)
 }
 
 func (a *Auth) HandleAdminSpaceRemoveMember(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -557,18 +557,18 @@ func (a *Auth) HandleAdminSpaceRemoveMember(w http.ResponseWriter, r *http.Reque
 	sp := a.spaces[id]
 	if sp == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Account not found")
+		replyError(w, r, http.StatusNotFound, "Account not found")
 		return
 	}
 	if sp.Kind != SpaceShared {
 		a.mu.Unlock()
-		replyError(w, http.StatusBadRequest, "Cannot remove owner from a personal account")
+		replyError(w, r, http.StatusBadRequest, "Cannot remove owner from a personal account")
 		return
 	}
 	prevPerm, ok := sp.Members[uid]
 	if !ok {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Member not found")
+		replyError(w, r, http.StatusNotFound, "Member not found")
 		return
 	}
 	delete(sp.Members, uid)
@@ -583,7 +583,7 @@ func (a *Auth) HandleAdminSpaceRemoveMember(w http.ResponseWriter, r *http.Reque
 			a.spaces[id] = sp
 		}
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	var view SpaceView
@@ -600,7 +600,7 @@ func (a *Auth) HandleAdminSpaceRemoveMember(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	reply(w, http.StatusOK, view)
+	httpjson.Write(w, r, http.StatusOK, view)
 }
 
 func (a *Auth) HandleAdminSpaceDelete(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -609,19 +609,19 @@ func (a *Auth) HandleAdminSpaceDelete(w http.ResponseWriter, r *http.Request, _ 
 	sp := a.spaces[id]
 	if sp == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Account not found")
+		replyError(w, r, http.StatusNotFound, "Account not found")
 		return
 	}
 	if sp.Kind != SpaceShared {
 		a.mu.Unlock()
-		replyError(w, http.StatusBadRequest, "Delete the user to remove their personal account")
+		replyError(w, r, http.StatusBadRequest, "Delete the user to remove their personal account")
 		return
 	}
 	delete(a.spaces, id)
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		a.spaces[id] = sp
 		a.mu.Unlock()
-		a.failSave(w, "spaces.json", err)
+		a.failSave(w, r, "spaces.json", err)
 		return
 	}
 	cb := a.onSpaceDeleted

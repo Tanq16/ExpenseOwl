@@ -106,7 +106,7 @@ func (s *Server) Setup() error {
 	spaceWrite := auth.Need(auth.Write, auth.PathSpace("space"))
 
 	s.route("GET /api/spaces/{space}/config", spaceRead, s.handleGetConfig)
-	s.route("PUT /api/spaces/{space}/config", spaceWrite, s.handleUpdateConfig)
+	s.route("PATCH /api/spaces/{space}/config", spaceWrite, s.handleUpdateConfig)
 	s.route("GET /api/spaces/{space}/cycle", spaceRead, s.handleCycle)
 
 	s.route("GET /api/spaces/{space}/tags", spaceRead, s.handleListTags)

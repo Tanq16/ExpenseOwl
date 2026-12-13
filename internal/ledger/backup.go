@@ -2,12 +2,12 @@ package ledger
 
 import (
 	"archive/zip"
-	"cmp"
 	"encoding/csv"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,7 +174,7 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 			continue
 		}
 		tx.ID = uuid.NewV7().String()
-		tx.UserID = cmp.Or(strings.TrimSpace(tx.UserID), userID)
+		tx.UserID = userID
 		tx.Attachments = []Attachment{}
 		y := tx.Date.Year()
 		txs, err := loadYear(y)
@@ -266,7 +266,7 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 		} else if rest, ok := strings.CutPrefix(name, "transactions/"); ok && !strings.Contains(rest, "/") && strings.HasSuffix(rest, ".json") {
 			yearStr, _ := strings.CutSuffix(rest, ".json")
 			y, err := strconv.Atoi(yearStr)
-			if err != nil || y < 1900 || y > 9999 {
+			if err != nil || y < MinYear || y > MaxYear {
 				return ImportResult{}, fmt.Errorf("%w: invalid transaction shard name %s", ErrInvalid, rest)
 			}
 			var txs []Transaction
@@ -345,24 +345,13 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 
 	var totalImported int
 	if len(txFiles) > 0 {
-		existingYears, err := s.listYearsLocked()
-		if err != nil {
+		if err := s.replaceShardsLocked(txFiles); err != nil {
 			return ImportResult{}, err
 		}
-		for y, txs := range txFiles {
-			if err := s.saveYearLocked(y, txs); err != nil {
-				return ImportResult{}, err
-			}
+		for _, txs := range txFiles {
 			totalImported += len(txs)
 		}
-		for _, y := range existingYears {
-			if _, ok := txFiles[y]; ok {
-				continue
-			}
-			if err := os.Remove(s.yearPath(y)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return ImportResult{}, err
-			}
-		}
+		s.removeUnreferencedAttachmentsLocked(txFiles)
 	}
 
 	if hasCfg {
@@ -373,4 +362,60 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 	}
 
 	return ImportResult{Imported: totalImported}, nil
+}
+
+func (s *spaceStore) replaceShardsLocked(txFiles map[int][]Transaction) error {
+	stage := s.txDir + ".restore"
+	old := s.txDir + ".old"
+	for _, d := range []string{stage, old} {
+		if err := os.RemoveAll(d); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	for y, txs := range txFiles {
+		if err := writeShard(filepath.Join(stage, fmt.Sprintf("%04d.json", y)), txs); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(s.txDir, old); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, s.txDir); err != nil {
+		if rerr := os.Rename(old, s.txDir); rerr != nil {
+			return errors.Join(err, rerr)
+		}
+		return err
+	}
+	if err := os.RemoveAll(old); err != nil {
+		slog.Error("failed to remove replaced transaction shards", "dir", old, "err", err)
+	}
+	return nil
+}
+
+func (s *spaceStore) removeUnreferencedAttachmentsLocked(txFiles map[int][]Transaction) {
+	keep := map[string]bool{}
+	for _, txs := range txFiles {
+		for _, tx := range txs {
+			for _, att := range tx.Attachments {
+				keep[att.ID+att.Ext] = true
+			}
+		}
+	}
+	entries, err := os.ReadDir(s.attachmentsDir)
+	if err != nil {
+		slog.Error("failed to list attachments", "dir", s.attachmentsDir, "err", err)
+		return
+	}
+	var orphans []Attachment
+	for _, e := range entries {
+		if name := e.Name(); !e.IsDir() && !keep[name] {
+			ext := filepath.Ext(name)
+			orphans = append(orphans, Attachment{ID: strings.TrimSuffix(name, ext), Ext: ext})
+		}
+	}
+	s.removeAttachmentFilesLocked(orphans)
 }

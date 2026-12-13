@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -48,13 +50,13 @@ func (a *Auth) acceptCode(u *User, code string, now time.Time) bool {
 	return true
 }
 
-func (a *Auth) HandleMFAStart(w http.ResponseWriter, _ *http.Request, acc Access) {
+func (a *Auth) HandleMFAStart(w http.ResponseWriter, r *http.Request, acc Access) {
 	a.mu.Lock()
 	u := a.users[acc.User.ID]
 	already := u != nil && u.TOTPSecret != ""
 	a.mu.Unlock()
 	if already {
-		replyError(w, http.StatusConflict, "Two-factor authentication is already enabled")
+		replyError(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
 		return
 	}
 	raw := make([]byte, 20)
@@ -62,7 +64,7 @@ func (a *Auth) HandleMFAStart(w http.ResponseWriter, _ *http.Request, acc Access
 	secret := totpEncoding.EncodeToString(raw)
 	uri := fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s",
 		url.PathEscape(a.cfg.Name), url.PathEscape(acc.User.Username), secret, url.PathEscape(a.cfg.Name))
-	reply(w, http.StatusOK, map[string]string{
+	httpjson.Write(w, r, http.StatusOK, map[string]string{
 		"secret": secret,
 		"uri":    uri,
 	})
@@ -74,7 +76,7 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 		Code   string `json:"code"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Secret = strings.ToUpper(strings.TrimSpace(in.Secret))
@@ -82,7 +84,7 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 
 	key, err := totpEncoding.DecodeString(in.Secret)
 	if err != nil || len(key) != 20 {
-		replyError(w, http.StatusBadRequest, "Invalid secret")
+		replyError(w, r, http.StatusBadRequest, "Invalid secret")
 		return
 	}
 
@@ -90,18 +92,18 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 	u := a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusUnauthorized, "Sign in again")
+		replyError(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	if u.TOTPSecret != "" {
 		a.mu.Unlock()
-		replyError(w, http.StatusConflict, "Two-factor authentication is already enabled")
+		replyError(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
 		return
 	}
 	step := matchStep(in.Secret, in.Code, time.Now())
 	if step == 0 {
 		a.mu.Unlock()
-		replyError(w, http.StatusBadRequest, "That code didn't work")
+		replyError(w, r, http.StatusBadRequest, "That code didn't work")
 		return
 	}
 	u.TOTPSecret = in.Secret
@@ -110,7 +112,7 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 		u.TOTPSecret = ""
 		u.TOTPLastStep = 0
 		a.mu.Unlock()
-		a.failSave(w, "users.json", err)
+		a.failSave(w, r, "users.json", err)
 		return
 	}
 	name := u.Username
@@ -125,7 +127,7 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
@@ -133,7 +135,7 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 	u := a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusUnauthorized, "Sign in again")
+		replyError(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	phc := u.PasswordHash
@@ -143,12 +145,12 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 	if err := a.hashed(r.Context(), func() {
 		ok, _ = checkPassword(phc, in.Password)
 	}); err != nil {
-		replyError(w, http.StatusServiceUnavailable, "Request canceled")
+		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 	if !ok {
 		a.failed(r, acc.User.ID, acc.User.Username, "wrong password")
-		replyError(w, http.StatusForbidden, "Current password is incorrect")
+		replyError(w, r, http.StatusForbidden, "Current password is incorrect")
 		return
 	}
 
@@ -162,7 +164,7 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 			u.TOTPSecret = prevSecret
 			u.TOTPLastStep = prevStep
 			a.mu.Unlock()
-			a.failSave(w, "users.json", err)
+			a.failSave(w, r, "users.json", err)
 			return
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -209,6 +210,12 @@ func normalizeTags(tags []string) []string {
 	return out
 }
 
+func removeFold(items, drop []string) []string {
+	return slices.DeleteFunc(items, func(item string) bool {
+		return slices.ContainsFunc(drop, func(d string) bool { return strings.EqualFold(strings.TrimSpace(d), strings.TrimSpace(item)) })
+	})
+}
+
 func validateEntryFields(name, typ *string, amount *float64, currency, category *string, tags *[]string, notes *string, cfg Config) error {
 	*name = strings.TrimSpace(*name)
 	if *name == "" {
@@ -246,6 +253,9 @@ func validateTransaction(tx *Transaction, cfg Config) error {
 	} else {
 		tx.Date = tx.Date.UTC()
 	}
+	if y := tx.Date.Year(); y < MinYear || y > MaxYear {
+		return fmt.Errorf("%w: date year must be between %d and %d", ErrInvalid, MinYear, MaxYear)
+	}
 	if tx.Attachments == nil {
 		tx.Attachments = []Attachment{}
 	}
@@ -276,32 +286,41 @@ func cloneConfig(c Config) Config {
 	return c
 }
 
-func (s *Store) UpdateConfig(spaceID string, next Config) (Config, error) {
+func (s *Store) UpdateConfig(spaceID string, patch ConfigPatch) (Config, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return Config{}, err
 	}
-	return sp.updateConfig(next)
+	return sp.updateConfig(patch)
 }
 
-func (s *spaceStore) updateConfig(next Config) (Config, error) {
+func (s *spaceStore) updateConfig(patch ConfigPatch) (Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
 		return Config{}, ErrNotFound
 	}
-	if next.CycleStartDay < 1 || next.CycleStartDay > 31 {
-		return Config{}, fmt.Errorf("%w: cycleStartDay must be between 1 and 31", ErrInvalid)
+	next := cloneConfig(s.cfg)
+	if patch.DefaultCurrency != "" {
+		code := strings.ToUpper(strings.TrimSpace(patch.DefaultCurrency))
+		if !IsValidCurrency(code) {
+			return Config{}, fmt.Errorf("%w: invalid currency", ErrInvalid)
+		}
+		next.DefaultCurrency = code
 	}
-	if next.CycleLabel != CycleLabelStart && next.CycleLabel != CycleLabelEnd {
-		return Config{}, fmt.Errorf("%w: cycleLabel must be start_month or end_month", ErrInvalid)
+	if patch.CycleStartDay != 0 {
+		if patch.CycleStartDay < 1 || patch.CycleStartDay > 31 {
+			return Config{}, fmt.Errorf("%w: cycleStartDay must be between 1 and 31", ErrInvalid)
+		}
+		next.CycleStartDay = patch.CycleStartDay
 	}
-	if !IsValidCurrency(next.DefaultCurrency) {
-		return Config{}, fmt.Errorf("%w: invalid currency", ErrInvalid)
+	if patch.CycleLabel != "" {
+		if patch.CycleLabel != CycleLabelStart && patch.CycleLabel != CycleLabelEnd {
+			return Config{}, fmt.Errorf("%w: cycleLabel must be start_month or end_month", ErrInvalid)
+		}
+		next.CycleLabel = patch.CycleLabel
 	}
-	next.DefaultCurrency = strings.ToUpper(strings.TrimSpace(next.DefaultCurrency))
-	next.Categories = normalizeCategories(next.Categories)
-	next.RecurringRules = cloneConfig(s.cfg).RecurringRules
+	next.Categories = normalizeCategories(removeFold(append(next.Categories, patch.AddCategories...), patch.RemoveCategories))
 	if err := s.saveConfigValueLocked(next); err != nil {
 		return Config{}, err
 	}
@@ -361,7 +380,10 @@ func (s *spaceStore) loadYearLocked(year int) ([]Transaction, error) {
 }
 
 func (s *spaceStore) saveYearLocked(year int, txs []Transaction) error {
-	path := s.yearPath(year)
+	return writeShard(s.yearPath(year), txs)
+}
+
+func writeShard(path string, txs []Transaction) error {
 	if len(txs) == 0 {
 		err := os.Remove(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -383,17 +405,13 @@ func (s *spaceStore) saveYearLocked(year int, txs []Transaction) error {
 }
 
 func (s *spaceStore) loadAllTransactionsLocked() ([]Transaction, error) {
-	years, err := s.listYearsLocked()
+	byYear, err := s.loadYearsLocked()
 	if err != nil {
 		return nil, err
 	}
 	var all []Transaction
-	for _, y := range years {
-		txs, err := s.loadYearLocked(y)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, txs...)
+	for _, y := range slices.Sorted(maps.Keys(byYear)) {
+		all = append(all, byYear[y]...)
 	}
 	return all, nil
 }
@@ -584,9 +602,7 @@ func (s *spaceStore) bulkUpdateTransactions(ids []string, patch BulkPatch) (int,
 			tx := &txs[i]
 			tx.Type = cmp.Or(patch.Type, tx.Type)
 			tx.Category = cmp.Or(patch.Category, tx.Category)
-			tx.Tags = slices.DeleteFunc(normalizeTags(append(tx.Tags, patch.AddTags...)), func(t string) bool {
-				return slices.ContainsFunc(patch.RemoveTags, func(r string) bool { return strings.EqualFold(r, t) })
-			})
+			tx.Tags = removeFold(normalizeTags(append(tx.Tags, patch.AddTags...)), patch.RemoveTags)
 			changed = true
 			updated++
 		}

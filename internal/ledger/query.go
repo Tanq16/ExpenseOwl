@@ -74,11 +74,6 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 		return TransactionListResult{}, err
 	}
 
-	currencyMap := map[string]bool{s.cfg.DefaultCurrency: true}
-	for _, tx := range all {
-		currencyMap[tx.Currency] = true
-	}
-
 	activeCurrency := strings.ToUpper(strings.TrimSpace(q.Currency))
 	if activeCurrency == "" {
 		activeCurrency = s.cfg.DefaultCurrency
@@ -169,19 +164,13 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 		}
 	}
 
-	availCurrencies := make([]string, 0, len(currencyMap))
-	for c := range currencyMap {
-		availCurrencies = append(availCurrencies, c)
-	}
-	slices.Sort(availCurrencies)
-
 	return TransactionListResult{
 		Transactions:        out,
 		TotalIncome:         round2(totalIncome),
 		TotalExpense:        round2(totalExpense),
 		NetBalance:          round2(totalIncome - totalExpense),
 		Currency:            activeCurrency,
-		AvailableCurrencies: availCurrencies,
+		AvailableCurrencies: availableCurrencies(s.cfg.DefaultCurrency, all),
 		AvailableTags:       tagsOf(all),
 	}, nil
 }
@@ -269,15 +258,7 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 		return AnalysisResult{}, err
 	}
 
-	currencyMap := map[string]bool{s.cfg.DefaultCurrency: true}
-	for _, tx := range all {
-		currencyMap[tx.Currency] = true
-	}
-	availCurrencies := make([]string, 0, len(currencyMap))
-	for c := range currencyMap {
-		availCurrencies = append(availCurrencies, c)
-	}
-	slices.Sort(availCurrencies)
+	availCurrencies := availableCurrencies(s.cfg.DefaultCurrency, all)
 
 	activeCurrency := strings.ToUpper(strings.TrimSpace(currency))
 	if activeCurrency == "" {
@@ -517,4 +498,12 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
+}
+
+func availableCurrencies(defaultCurrency string, txs []Transaction) []string {
+	set := map[string]bool{defaultCurrency: true}
+	for _, tx := range txs {
+		set[tx.Currency] = true
+	}
+	return slices.Sorted(maps.Keys(set))
 }

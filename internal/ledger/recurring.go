@@ -527,6 +527,16 @@ func copyEntryFields(dst *Transaction, src Transaction) {
 	dst.Notes = src.Notes
 }
 
+func (r *RecurringRule) setEntry(src Transaction) {
+	r.Name = src.Name
+	r.Type = src.Type
+	r.Amount = src.Amount
+	r.Currency = src.Currency
+	r.Category = src.Category
+	r.Tags = slices.Clone(src.Tags)
+	r.Notes = src.Notes
+}
+
 func (s *spaceStore) loadYearsLocked() (map[int][]Transaction, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
@@ -608,14 +618,7 @@ func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transac
 	ruleIdx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == existing.RecurringID })
 	if ruleIdx >= 0 {
 		nextCfg := cloneConfig(s.cfg)
-		r := &nextCfg.RecurringRules[ruleIdx]
-		r.Name = updated.Name
-		r.Type = updated.Type
-		r.Amount = updated.Amount
-		r.Currency = updated.Currency
-		r.Category = updated.Category
-		r.Tags = slices.Clone(updated.Tags)
-		r.Notes = updated.Notes
+		nextCfg.RecurringRules[ruleIdx].setEntry(updated)
 		if err := s.saveConfigValueLocked(nextCfg); err != nil {
 			return Transaction{}, err
 		}
@@ -650,37 +653,31 @@ func (s *spaceStore) rewriteRuleHistoryLocked(existing RecurringRule, next *Recu
 	})
 
 	reschedule := existing.StartDate != next.StartDate || existing.Interval != next.Interval || existing.IntervalDays != next.IntervalDays || existing.EndDate != next.EndDate
-	var dates []time.Time
+	var start, limit time.Time
+	var steps []int
 	if reschedule {
-		start, err := parseYMD(next.StartDate)
+		start, err = parseYMD(next.StartDate)
 		if err != nil {
 			return fmt.Errorf("%w: invalid startDate", ErrInvalid)
 		}
-		limit := clampMaterializeToday(todayYMD, next.TimezoneOffsetMin)
+		limit = clampMaterializeToday(todayYMD, next.TimezoneOffsetMin)
 		if end, err := parseYMD(next.EndDate); err == nil && end.Before(limit) {
 			limit = end
 		}
-		for step := 0; len(dates) < len(linked); step++ {
-			occ := occurrenceAt(start, next.Interval, next.IntervalDays, step)
-			if occ.After(limit) {
-				break
-			}
-			dates = append(dates, occ)
-		}
+		steps = scheduleSteps(existing, linked)
 		next.LastGeneratedDate = ""
-		if len(dates) > 0 {
-			next.LastGeneratedDate = formatYMD(dates[len(dates)-1])
-		}
 	}
 
 	var removed []Attachment
 	for i, tx := range linked {
 		if reschedule {
-			if i >= len(dates) {
+			occ := occurrenceAt(start, next.Interval, next.IntervalDays, steps[i])
+			if occ.After(limit) {
 				removed = append(removed, tx.Attachments...)
 				continue
 			}
-			tx.Date = localNoonUTC(dates[i], next.TimezoneOffsetMin)
+			tx.Date = localNoonUTC(occ, next.TimezoneOffsetMin)
+			next.LastGeneratedDate = formatYMD(occ)
 		}
 		copyEntryFields(&tx, next.entry())
 		final[tx.Date.Year()] = append(final[tx.Date.Year()], tx)
@@ -691,4 +688,25 @@ func (s *spaceStore) rewriteRuleHistoryLocked(existing RecurringRule, next *Recu
 	}
 	s.removeAttachmentFilesLocked(removed)
 	return nil
+}
+
+func scheduleSteps(rule RecurringRule, linked []Transaction) []int {
+	steps := make([]int, len(linked))
+	start, err := parseYMD(rule.StartDate)
+	if err != nil {
+		for i := range steps {
+			steps[i] = i
+		}
+		return steps
+	}
+	step, prev := 0, -1
+	for i, tx := range linked {
+		day, _ := parseYMD(localYMD(tx.Date, rule.TimezoneOffsetMin))
+		for !occurrenceAt(start, rule.Interval, rule.IntervalDays, step+1).After(day) {
+			step++
+		}
+		steps[i] = max(step, prev+1)
+		prev = steps[i]
+	}
+	return steps
 }

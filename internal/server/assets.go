@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tanq16/expenseowl/internal/auth"
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 var compressible = []string{".css", ".html", ".js", ".json", ".mjs", ".svg", ".wasm"}
@@ -39,7 +39,7 @@ func loadAssets(fsys fs.FS) (map[string]func() (*asset, error), error) {
 			hash := hex.EncodeToString(sum[:12])
 			a := &asset{data: data, etag: `"` + hash + `"`, gzTag: `"` + hash + `-gz"`}
 			if slices.Contains(compressible, path.Ext(name)) {
-				a.gz = gzipped(data)
+				a.gz = httpjson.Gzip(data)
 			}
 			return a, nil
 		})
@@ -66,29 +66,11 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request, _ auth.Acc
 	body, tag := a.data, a.etag
 	if a.gz != nil {
 		h.Add("Vary", "Accept-Encoding")
-		if acceptsGzip(r) {
+		if httpjson.AcceptsGzip(r) {
 			body, tag = a.gz, a.gzTag
 			h.Set("Content-Encoding", "gzip")
 		}
 	}
 	h.Set("ETag", tag)
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
-}
-
-func acceptsGzip(r *http.Request) bool {
-	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
-		coding, params, _ := strings.Cut(part, ";")
-		if strings.TrimSpace(coding) == "gzip" {
-			return strings.ReplaceAll(params, " ", "") != "q=0"
-		}
-	}
-	return false
-}
-
-func gzipped(data []byte) []byte {
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	zw.Write(data)
-	zw.Close()
-	return buf.Bytes()
 }

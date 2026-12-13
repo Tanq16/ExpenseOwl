@@ -29,6 +29,9 @@ const (
 	MaxBackupBytes        = 100 << 20
 	MaxBackupEntries      = 2000
 
+	MinYear = 1900
+	MaxYear = 9999
+
 	AllCurrencies = "*"
 )
 
@@ -184,6 +187,14 @@ type BulkPatch struct {
 	Category   string   `json:"category,omitempty"`
 	AddTags    []string `json:"addTags,omitempty"`
 	RemoveTags []string `json:"removeTags,omitempty"`
+}
+
+type ConfigPatch struct {
+	DefaultCurrency  string   `json:"defaultCurrency,omitempty"`
+	CycleStartDay    int      `json:"cycleStartDay,omitzero"`
+	CycleLabel       string   `json:"cycleLabel,omitempty"`
+	AddCategories    []string `json:"addCategories,omitempty"`
+	RemoveCategories []string `json:"removeCategories,omitempty"`
 }
 
 type ImportRequest struct {

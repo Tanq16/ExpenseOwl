@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 func (a *Auth) clientIP(r *http.Request) string {
@@ -49,11 +51,11 @@ func (a *Auth) event(r *http.Request, name, user, detail string) {
 	a.mu.Unlock()
 }
 
-func (a *Auth) HandleAdminLog(w http.ResponseWriter, _ *http.Request, _ Access) {
+func (a *Auth) HandleAdminLog(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Lock()
 	out := make([]Event, len(a.events))
 	copy(out, a.events)
 	a.mu.Unlock()
 	slices.Reverse(out)
-	reply(w, http.StatusOK, out)
+	httpjson.Write(w, r, http.StatusOK, out)
 }

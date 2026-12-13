@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
@@ -77,7 +79,7 @@ func (a *Auth) tokenViewLocked(t *Token, includeOwner bool) TokenView {
 	return v
 }
 
-func (a *Auth) HandleTokensList(w http.ResponseWriter, _ *http.Request, acc Access) {
+func (a *Auth) HandleTokensList(w http.ResponseWriter, r *http.Request, acc Access) {
 	a.mu.Lock()
 	out := make([]TokenView, 0)
 	for _, t := range a.tokens {
@@ -92,12 +94,12 @@ func (a *Auth) HandleTokensList(w http.ResponseWriter, _ *http.Request, acc Acce
 		}
 		return cmp.Compare(x.ID, y.ID)
 	})
-	reply(w, http.StatusOK, out)
+	httpjson.Write(w, r, http.StatusOK, out)
 }
 
 func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Access) {
 	if acc.User.Admin {
-		replyError(w, http.StatusForbidden, "Admin accounts cannot create agent tokens")
+		replyError(w, r, http.StatusForbidden, "Admin accounts cannot create agent tokens")
 		return
 	}
 	var in struct {
@@ -105,16 +107,16 @@ func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Acc
 		Days int    `json:"days"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, http.StatusBadRequest, "Invalid request body")
+		replyError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len(in.Name) > 64 {
-		replyError(w, http.StatusBadRequest, "Token name must be 1 to 64 characters")
+		replyError(w, r, http.StatusBadRequest, "Token name must be 1 to 64 characters")
 		return
 	}
 	if in.Days < 0 || in.Days > 3650 {
-		replyError(w, http.StatusBadRequest, "Invalid expiry duration")
+		replyError(w, r, http.StatusBadRequest, "Invalid expiry duration")
 		return
 	}
 
@@ -143,14 +145,14 @@ func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Acc
 	if err := a.saveFileLocked("tokens.json"); err != nil {
 		delete(a.tokens, id)
 		a.mu.Unlock()
-		a.failSave(w, "tokens.json", err)
+		a.failSave(w, r, "tokens.json", err)
 		return
 	}
 	view := a.tokenViewLocked(t, false)
 	a.mu.Unlock()
 
 	a.event(r, "token.created", acc.User.Username, t.Name)
-	reply(w, http.StatusCreated, map[string]any{
+	httpjson.Write(w, r, http.StatusCreated, map[string]any{
 		"id":      view.ID,
 		"prefix":  view.Prefix,
 		"name":    view.Name,
@@ -167,7 +169,7 @@ func (a *Auth) HandleTokenDelete(w http.ResponseWriter, r *http.Request, acc Acc
 	t := a.tokens[id]
 	if t == nil || t.OwnerID != acc.User.ID {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Token not found")
+		replyError(w, r, http.StatusNotFound, "Token not found")
 		return
 	}
 	name := t.Name
@@ -175,7 +177,7 @@ func (a *Auth) HandleTokenDelete(w http.ResponseWriter, r *http.Request, acc Acc
 	if err := a.saveFileLocked("tokens.json"); err != nil {
 		a.tokens[id] = t
 		a.mu.Unlock()
-		a.failSave(w, "tokens.json", err)
+		a.failSave(w, r, "tokens.json", err)
 		return
 	}
 	a.mu.Unlock()
@@ -184,7 +186,7 @@ func (a *Auth) HandleTokenDelete(w http.ResponseWriter, r *http.Request, acc Acc
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *Auth) HandleAdminTokensList(w http.ResponseWriter, _ *http.Request, _ Access) {
+func (a *Auth) HandleAdminTokensList(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Lock()
 	out := make([]TokenView, 0, len(a.tokens))
 	for _, t := range a.tokens {
@@ -197,7 +199,7 @@ func (a *Auth) HandleAdminTokensList(w http.ResponseWriter, _ *http.Request, _ A
 		}
 		return cmp.Compare(x.ID, y.ID)
 	})
-	reply(w, http.StatusOK, out)
+	httpjson.Write(w, r, http.StatusOK, out)
 }
 
 func (a *Auth) HandleAdminTokenDelete(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -206,7 +208,7 @@ func (a *Auth) HandleAdminTokenDelete(w http.ResponseWriter, r *http.Request, _ 
 	t := a.tokens[id]
 	if t == nil {
 		a.mu.Unlock()
-		replyError(w, http.StatusNotFound, "Token not found")
+		replyError(w, r, http.StatusNotFound, "Token not found")
 		return
 	}
 	owner := ""
@@ -218,7 +220,7 @@ func (a *Auth) HandleAdminTokenDelete(w http.ResponseWriter, r *http.Request, _ 
 	if err := a.saveFileLocked("tokens.json"); err != nil {
 		a.tokens[id] = t
 		a.mu.Unlock()
-		a.failSave(w, "tokens.json", err)
+		a.failSave(w, r, "tokens.json", err)
 		return
 	}
 	a.mu.Unlock()

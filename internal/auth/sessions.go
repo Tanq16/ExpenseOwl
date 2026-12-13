@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"maps"
 	"net/http"
 	"time"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 const (
@@ -80,6 +83,19 @@ func (a *Auth) revokeUserSessionsLocked(userID, exceptHash string) int {
 	return n
 }
 
+func (a *Auth) revokeUserSessionsSavedLocked(userID, exceptHash string) error {
+	prev := maps.Clone(a.sessions)
+	if a.revokeUserSessionsLocked(userID, exceptHash) == 0 {
+		return nil
+	}
+	if err := a.saveFileLocked("sessions.json"); err != nil {
+		a.sessions = prev
+		return err
+	}
+	a.dirty = false
+	return nil
+}
+
 func (a *Auth) sweepLoop() {
 	for range time.Tick(time.Minute) {
 		a.sweep()
@@ -106,7 +122,7 @@ func (a *Auth) sweep() {
 	}
 }
 
-func (a *Auth) HandleMe(w http.ResponseWriter, _ *http.Request, acc Access) {
+func (a *Auth) HandleMe(w http.ResponseWriter, r *http.Request, acc Access) {
 	a.mu.Lock()
 	var spaces []SpaceView
 	if !acc.User.Admin {
@@ -115,7 +131,7 @@ func (a *Auth) HandleMe(w http.ResponseWriter, _ *http.Request, acc Access) {
 		spaces = []SpaceView{}
 	}
 	a.mu.Unlock()
-	reply(w, http.StatusOK, map[string]any{
+	httpjson.Write(w, r, http.StatusOK, map[string]any{
 		"id":         acc.User.ID,
 		"username":   acc.User.Username,
 		"admin":      acc.User.Admin,
@@ -124,7 +140,7 @@ func (a *Auth) HandleMe(w http.ResponseWriter, _ *http.Request, acc Access) {
 	})
 }
 
-func (a *Auth) HandleLogout(w http.ResponseWriter, _ *http.Request, acc Access) {
+func (a *Auth) HandleLogout(w http.ResponseWriter, r *http.Request, acc Access) {
 	a.mu.Lock()
 	prev := a.sessions[acc.Session]
 	a.endSessionLocked(acc.Session)
@@ -133,7 +149,7 @@ func (a *Auth) HandleLogout(w http.ResponseWriter, _ *http.Request, acc Access) 
 			a.sessions[acc.Session] = prev
 		}
 		a.mu.Unlock()
-		a.failSave(w, "sessions.json", err)
+		a.failSave(w, r, "sessions.json", err)
 		return
 	}
 	a.dirty = false

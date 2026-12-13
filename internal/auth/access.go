@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/tanq16/expenseowl/internal/httpjson"
 )
 
 type Access struct {
@@ -34,10 +36,6 @@ var (
 
 func Need(perm Perm, resolver SpaceResolver) Level {
 	return Level{name: "need", perm: perm, space: resolver}
-}
-
-func Personal(_ *http.Request, acc Access) string {
-	return acc.User.ID
 }
 
 func PathSpace(name string) SpaceResolver {
@@ -152,9 +150,9 @@ func (a *Auth) userSpacesLocked(userID string) []SpaceView {
 	return out
 }
 
-func (a *Auth) HandleListMySpaces(w http.ResponseWriter, _ *http.Request, acc Access) {
+func (a *Auth) HandleListMySpaces(w http.ResponseWriter, r *http.Request, acc Access) {
 	a.mu.Lock()
 	spaces := a.userSpacesLocked(acc.User.ID)
 	a.mu.Unlock()
-	reply(w, http.StatusOK, spaces)
+	httpjson.Write(w, r, http.StatusOK, spaces)
 }

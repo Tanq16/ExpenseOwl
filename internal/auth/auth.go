@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tanq16/expenseowl/internal/httpjson"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -138,6 +139,9 @@ func New(cfg Config) (*Auth, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(cfg.Dir, 0o700); err != nil {
+		return nil, err
+	}
 	a := &Auth{
 		cfg:      cfg,
 		hashes:   make(chan struct{}, 2),
@@ -220,9 +224,9 @@ func (a *Auth) saveLogged(name string) {
 	}
 }
 
-func (a *Auth) failSave(w http.ResponseWriter, file string, err error) {
+func (a *Auth) failSave(w http.ResponseWriter, r *http.Request, file string, err error) {
 	slog.Error("failed to save auth state", "file", file, "err", err)
-	replyError(w, http.StatusInternalServerError, "Failed to save changes")
+	replyError(w, r, http.StatusInternalServerError, "Failed to save changes")
 }
 
 func writeJSON(dir, name string, v any) error {
@@ -336,18 +340,6 @@ func readAuthJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return json.UnmarshalRead(r.Body, dst)
 }
 
-func reply(w http.ResponseWriter, status int, v any) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("failed to marshal auth response", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	w.Write(data)
-}
-
-func replyError(w http.ResponseWriter, status int, msg string) {
-	reply(w, status, map[string]string{"error": msg})
+func replyError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	httpjson.Write(w, r, status, map[string]string{"error": msg})
 }

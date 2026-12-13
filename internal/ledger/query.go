@@ -239,15 +239,16 @@ func fuzzyScore(query, text string) int {
 	return score
 }
 
-func (s *Store) Analyze(spaceID, period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
+func (s *Store) Analyze(spaceID string, q AnalysisQuery) (AnalysisResult, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return AnalysisResult{}, err
 	}
-	return sp.analyze(period, currency, category, todayYMD, tzOffsetMin)
+	return sp.analyze(q)
 }
 
-func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
+func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
+	period, category, todayYMD, tzOffsetMin := q.Period, q.Category, q.Today, q.TZOffsetMin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
@@ -260,7 +261,7 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 
 	availCurrencies := availableCurrencies(s.cfg.DefaultCurrency, all)
 
-	activeCurrency := strings.ToUpper(strings.TrimSpace(currency))
+	activeCurrency := strings.ToUpper(strings.TrimSpace(q.Currency))
 	if activeCurrency == "" {
 		activeCurrency = s.cfg.DefaultCurrency
 	}
@@ -275,8 +276,13 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 	var startDate, endDate string
 	endDate = todayYMD
 	switch period {
-	case "last_month":
-		startDate = formatYMD(addMonthsClamped(today, -1))
+	case "cycle":
+		start, err1 := parseYMD(q.StartDate)
+		end, err2 := parseYMD(q.EndDate)
+		if err1 != nil || err2 != nil || end.Before(start) {
+			return AnalysisResult{}, ErrInvalid
+		}
+		startDate, endDate = formatYMD(start), formatYMD(end)
 	case "6_months":
 		startDate = formatYMD(time.Date(today.Year(), today.Month()-5, 1, 0, 0, 0, 0, time.UTC))
 	case "ytd":
@@ -427,6 +433,10 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 		return cmp.Compare(a.Category, b.Category)
 	})
 
+	recent := slices.Clone(filtered)
+	slices.SortFunc(recent, func(a, b Transaction) int { return b.Date.Compare(a.Date) })
+	recent = recent[:min(len(recent), 10)]
+
 	slices.SortFunc(expenses, func(a, b Transaction) int {
 		if c := cmp.Compare(b.Amount, a.Amount); c != 0 {
 			return c
@@ -463,7 +473,7 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 	}
 
 	monthCount := max(1, len(series))
-	if period == "last_month" {
+	if period == "cycle" {
 		monthCount = 1
 	}
 	var savingsRate float64
@@ -493,6 +503,7 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 			LargestExpenses: largest,
 			ConsistentItems: consistent,
 		},
+		Recent: recent,
 	}, nil
 }
 

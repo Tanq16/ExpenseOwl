@@ -20,8 +20,8 @@ const state = {
         items: [],
     },
     recurringFilter: 'active',
-    analysis: {
-        period: '6_months',
+    overview: {
+        period: 'cycle',
         category: '',
         tab: 'categories',
     },
@@ -315,6 +315,17 @@ function intervalLabel(r) {
     }
 }
 
+function monthlyFactor(r) {
+    switch (r.interval) {
+        case 'daily': return 365 / 12;
+        case 'custom_days': return 365 / 12 / Math.max(1, r.intervalDays);
+        case 'weekly': return 52 / 12;
+        case 'quarterly': return 1 / 3;
+        case 'yearly': return 1 / 12;
+        default: return 1;
+    }
+}
+
 async function compressImageIfNeeded(file) {
     if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.size <= 400 * 1024) {
         return file;
@@ -535,12 +546,19 @@ function rowCheck(checked, label, attrs) {
     return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}"><span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</span></button>`;
 }
 
-function cycleBar(cycle) {
+function cycleBar(cycle, allDates) {
     if (!cycle) return '';
-    return `<div class="inline-flex items-center justify-between gap-1 rounded-full bg-mantle p-1 max-sm:flex max-sm:w-full">
+    const bar = 'inline-flex items-center justify-between gap-1 rounded-full bg-mantle p-1 max-sm:flex max-sm:w-full';
+    if (allDates) {
+        return `<div class="${bar}">
+            <span class="px-3 text-sm font-medium text-text whitespace-nowrap">All dates</span>
+            ${ui.button('Cycle', { variant: 'ghost', size: 'sm', icon: 'calendar', action: 'cycle-all-toggle' })}
+        </div>`;
+    }
+    return `<div class="${bar}">
         ${ui.iconButton('chevron-left', { tip: 'Previous cycle', size: 'sm', action: 'cycle-prev' })}
         <span class="px-2 text-sm font-medium text-text whitespace-nowrap">${ui.esc(cycle.label)}<span class="ml-2 text-xs font-normal text-overlay1 max-md:hidden">${ui.fmtDate(cycle.startDate)} - ${ui.fmtDate(cycle.endDate)}</span></span>
-        <span class="flex items-center gap-0.5">${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}</span>
+        <span class="flex items-center gap-0.5">${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}${allDates === false ? ui.button('All', { variant: 'ghost', size: 'sm', action: 'cycle-all-toggle' }) : ''}</span>
     </div>`;
 }
 
@@ -1150,9 +1168,9 @@ const pages = {
             if (!state.spaceId) return noSpacePage('Overview');
             return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
-                    <span data-cycle-host class="max-lg:order-last max-lg:w-full"></span>
+                    <div data-ov-period class="flex flex-wrap items-center gap-2 max-lg:order-last max-lg:w-full"></div>
                     <div class="flex items-center gap-2 lg:ml-auto">
-                        <span data-cur-host class="empty:hidden"></span>
+                        <span data-ov-filters class="flex items-center gap-2 empty:hidden"></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
                 </div>`, scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
@@ -1160,140 +1178,203 @@ const pages = {
         async mount(el) {
             if (!state.spaceId) return;
             if (!state.cycle) await loadCycle();
-            el.querySelector('[data-cycle-host]').innerHTML = cycleBar(state.cycle);
-            ui.icons(el);
+            const ov = state.overview;
 
-            const params = new URLSearchParams({
-                start: state.cycle.startDate,
-                end: state.cycle.endDate,
-                currency: state.currency || state.config.defaultCurrency,
-                tzOffset: String(tzOffset()),
-            });
-            const data = await api.get(spaceUrl(`/transactions?${params}`));
-            state.currency = data.currency;
+            const draw = async () => {
+                const isCycle = ov.period === 'cycle';
+                const periodHost = el.querySelector('[data-ov-period]');
+                periodHost.innerHTML = `${ui.segmented({ name: 'ov-period', value: ov.period, ground: true, options: [
+                    { value: 'cycle', label: 'Cycle' },
+                    { value: '6_months', label: '6M' },
+                    { value: 'ytd', label: 'YTD' },
+                    { value: '1_year', label: '1Y' },
+                    { value: 'all_time', label: 'All' },
+                ] })}${isCycle ? cycleBar(state.cycle) : ''}`;
+                ui.icons(periodHost);
 
-            const curHost = el.querySelector('[data-cur-host]');
-            curHost.innerHTML = currencyPicker('ov-currency', data);
-            ui.icons(curHost);
-
-            el.addEventListener('ui-change', (e) => {
-                if (e.detail.name === 'ov-currency') {
-                    state.currency = e.detail.value;
-                    app.refresh();
+                const params = new URLSearchParams({
+                    period: ov.period,
+                    currency: state.currency || state.config.defaultCurrency,
+                    category: ov.category,
+                    today: todayYMD(),
+                    tzOffset: String(tzOffset()),
+                });
+                if (isCycle) {
+                    params.set('start', state.cycle.startDate);
+                    params.set('end', state.cycle.endDate);
                 }
-            });
+                const data = await api.get(spaceUrl(`/analysis?${params}`));
+                state.currency = data.currency;
 
-            const body = el.querySelector('[data-overview-body]');
-            const netTone = data.netBalance >= 0 ? 'green' : 'red';
-            const statsHtml = `<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                ${statTile('arrow-down-left', 'green', 'Income', fmtMoney(data.totalIncome, data.currency))}
-                ${statTile('arrow-up-right', 'red', 'Expenses', fmtMoney(data.totalExpense, data.currency))}
-                ${statTile('wallet', netTone, 'Net Balance', fmtMoney(Math.abs(data.netBalance), data.currency))}
-                ${statTile('receipt-text', 'mauve', 'Transactions', data.transactions.length, 'neutral')}
-            </div>`;
+                const fHost = el.querySelector('[data-ov-filters]');
+                fHost.innerHTML = `${ui.select({ name: 'ov-cat', value: ov.category, pill: true, collapse: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...categoryOptions(ov.category)] })}${currencyPicker('ov-currency', data)}`;
+                ui.icons(fHost);
 
-            const expByCat = new Map();
-            for (const tx of data.transactions) {
-                if (tx.type !== 'expense') continue;
-                expByCat.set(tx.category, (expByCat.get(tx.category) || 0) + tx.amount);
-            }
-            const catEntries = [...expByCat.entries()].sort((a, b) => b[1] - a[1]);
+                const s = data.summary;
+                const netTone = s.netCashflow >= 0 ? 'green' : 'red';
+                const expCats = data.categories.filter((c) => c.type === 'expense');
 
-            const recent = data.transactions.slice(0, 10);
-            const recentHtml = recent.length
-                ? `<ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
-                    ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
-                    <span class="min-w-0 flex-1">
-                        <span class="flex items-center gap-1.5">
-                            ${userAvatar(tx.userId, 'size-6 text-xs')}
-                            <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
-                            ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
-                            ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
-                            ${tx.notes ? '<i data-lucide="sticky-note" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
+                const categoriesHtml = expCats.length ? `<ul class="flex flex-col gap-1">${expCats.map((c) => `<li><button type="button" data-ov-cat="${ui.esc(c.category)}" class="flex w-full flex-col gap-1.5 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
+                        <span class="flex w-full items-center justify-between gap-2 text-sm">
+                            <span class="flex min-w-0 items-center gap-2 text-text">${ui.dot(catTone(c.category))}<span class="${ui.cls.rowText}">${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
+                            <span class="shrink-0 font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
                         </span>
-                        <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
-                    </span>
-                    <span class="shrink-0 text-right">${renderAmount(tx)}</span>
-                </button></li>`).join('')}</ul>`
-                : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
+                        ${ui.meter(c.percent, catTone(c.category))}
+                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expenses yet', hint: 'Expense categories appear here once recorded.', fill: false });
 
-            const breakdownHtml = catEntries.length
-                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr] lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-1 lg:items-stretch">
-                    <div class="relative mx-auto size-52 lg:size-full lg:min-h-0"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
-                    <ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:overflow-y-auto">${catEntries.map(([cat, total]) => {
-                        const pct = data.totalExpense > 0 ? (total / data.totalExpense) * 100 : 0;
-                        const tone = catTone(cat);
-                        return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
-                            ${ui.dot(tone)}
-                            <span class="min-w-0 flex-1 ${ui.cls.rowText} text-sm text-text">${ui.esc(cat)}</span>
-                            <span class="font-mono text-xs text-overlay1 tabular-nums">${pct.toFixed(1)}%</span>
-                            <span class="font-mono text-sm font-medium text-text tabular-nums">${ui.esc(fmtMoney(total, data.currency))}</span>
-                        </button></li>`;
-                    }).join('')}</ul>
-                </div>`
-                : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.', fill: false });
+                const recentHtml = data.recent.length ? `<ul class="flex flex-col gap-1">${data.recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
+                        ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
+                        <span class="min-w-0 flex-1">
+                            <span class="flex items-center gap-1.5">
+                                ${userAvatar(tx.userId, 'size-6 text-xs')}
+                                <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
+                                ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
+                                ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
+                            </span>
+                            <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
+                        </span>
+                        <span class="shrink-0 text-right">${renderAmount(tx)}</span>
+                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'receipt-text', title: 'No transactions in this period', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
 
-            body.innerHTML = `${statsHtml}
-                <div class="grid items-start gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-12 lg:grid-rows-1 lg:items-stretch">
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7 lg:min-h-0">
-                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Expense Breakdown</h2><span class="text-xs text-overlay1">${ui.esc(data.currency)}</span></header>
-                        ${breakdownHtml}
+                const insightsHtml = `<div class="flex flex-col gap-5">
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
+                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
                     </section>
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
-                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-blue hover:underline">View all</a></header>
-                        ${recentHtml}
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
+                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0">
+                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
+                            </div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
                     </section>
                 </div>`;
-            ui.icons(body);
 
-            if (catEntries.length) {
-                const canvas = body.querySelector('[data-ov-chart]');
+                const tabs = { categories: categoriesHtml, recent: recentHtml, insights: insightsHtml };
+                const hasChart = isCycle ? expCats.length : data.series.length;
+                const chartHtml = hasChart
+                    ? `<div class="relative ${isCycle ? 'h-56' : 'h-72'} w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>`
+                    : ui.empty({ icon: isCycle ? 'pie-chart' : 'chart-line', title: isCycle ? 'No expenses to chart' : 'No data for this period', fill: false });
+
+                const body = el.querySelector('[data-overview-body]');
+                body.innerHTML = `
+                    <div class="grid grid-cols-2 gap-3 ${isCycle ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}">
+                        ${statTile('arrow-down-left', 'green', 'Income', fmtMoney(s.totalIncome, data.currency))}
+                        ${statTile('arrow-up-right', 'red', 'Expenses', fmtMoney(s.totalExpense, data.currency))}
+                        <div class="${isCycle ? 'max-lg:col-span-2' : ''}">${statTile('scale', netTone, 'Net', fmtMoney(Math.abs(s.netCashflow), data.currency))}</div>
+                        ${isCycle ? '' : statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}
+                    </div>
+                    <div class="grid gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-12 lg:grid-rows-1">
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7 lg:min-h-0">
+                            <header class="flex items-center justify-between gap-2">
+                                <h2 class="font-display text-[16px] font-medium text-text">${isCycle ? 'Expense Breakdown' : 'Income vs. Expense'}</h2>
+                                <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : ''}</span>
+                            </header>
+                            ${chartHtml}
+                        </section>
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
+                            <header>${ui.segmented({ name: 'ov-tab', value: ov.tab, options: [{ value: 'categories', label: 'Categories' }, { value: 'recent', label: 'Recent' }, { value: 'insights', label: 'Insights' }] })}</header>
+                            <div data-ov-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                                ${Object.entries(tabs).map(([key, html]) => `<div data-ov-tab="${key}" class="${ov.tab === key ? '' : 'hidden'}">${html}</div>`).join('')}
+                            </div>
+                        </section>
+                    </div>`;
+                ui.icons(body);
+
                 destroyCharts();
-                state.charts.push(new Chart(canvas, {
-                    type: 'doughnut',
-                    data: {
-                        labels: catEntries.map(([c]) => c),
-                        datasets: [{
-                            data: catEntries.map(([, v]) => v),
-                            backgroundColor: catEntries.map(([c]) => ctpChart(catTone(c))),
-                            borderColor: ctp('mantle'),
-                            borderWidth: 3,
-                            hoverOffset: 4,
-                        }],
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        cutout: '66%',
-                        plugins: {
-                            legend: { display: false },
-                            tooltip: {
-                                backgroundColor: ctp('crust'),
-                                titleColor: ctp('text'),
-                                bodyColor: ctp('subtext1'),
-                                borderColor: ctp('surface1'),
-                                borderWidth: 1,
-                                callbacks: { label: (ctx) => ` ${fmtMoney(ctx.raw, data.currency)}` },
+                const canvas = body.querySelector('[data-ov-chart]');
+                const tooltip = {
+                    backgroundColor: ctp('crust'),
+                    titleColor: ctp('text'),
+                    bodyColor: ctp('subtext1'),
+                    borderColor: ctp('surface1'),
+                    borderWidth: 1,
+                };
+                if (canvas && isCycle) {
+                    state.charts.push(new Chart(canvas, {
+                        type: 'doughnut',
+                        data: {
+                            labels: expCats.map((c) => c.category),
+                            datasets: [{
+                                data: expCats.map((c) => c.total),
+                                backgroundColor: expCats.map((c) => ctpChart(catTone(c.category))),
+                                borderColor: ctp('mantle'),
+                                borderWidth: 3,
+                                hoverOffset: 4,
+                            }],
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            cutout: '66%',
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { ...tooltip, callbacks: { label: (ctx) => ` ${fmtMoney(ctx.raw, data.currency)}` } },
                             },
                         },
-                    },
-                }));
-            }
-
-            body.addEventListener('click', (e) => {
-                const txBtn = e.target.closest('[data-ov-tx]');
-                if (txBtn) {
-                    const tx = data.transactions.find((t) => t.id === txBtn.dataset.ovTx);
-                    if (tx) openTransactionDetail(tx);
-                    return;
+                    }));
+                } else if (canvas) {
+                    state.charts.push(new Chart(canvas, {
+                        type: 'bar',
+                        data: {
+                            labels: data.series.map((p) => p.label),
+                            datasets: [
+                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28, order: 1 },
+                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctp('mauve'), backgroundColor: ctp('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
+                            ],
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            scales: {
+                                x: { grid: { display: false }, ticks: { color: ctp('overlay1') } },
+                                y: { grid: { color: ctp('surface0') }, ticks: { color: ctp('overlay1') } },
+                            },
+                            plugins: {
+                                legend: { labels: { color: ctp('subtext1'), usePointStyle: true, boxWidth: 8 } },
+                                tooltip: { ...tooltip, callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${fmtMoney(ctx.raw, data.currency)}` } },
+                            },
+                        },
+                    }));
                 }
-                const catBtn = e.target.closest('[data-ov-cat]');
-                if (catBtn) {
-                    state.txView.category = catBtn.dataset.ovCat;
-                    state.txView.allDates = false;
-                    location.hash = '#/transactions';
+
+                body.onclick = (e) => {
+                    const txBtn = e.target.closest('[data-ov-tx]');
+                    if (txBtn) {
+                        const tx = data.recent.find((t) => t.id === txBtn.dataset.ovTx);
+                        if (tx) openTransactionDetail(tx);
+                        return;
+                    }
+                    const catBtn = e.target.closest('[data-ov-cat]');
+                    if (catBtn) {
+                        state.txView.category = catBtn.dataset.ovCat;
+                        state.txView.allDates = !isCycle;
+                        location.hash = '#/transactions';
+                    }
+                };
+            };
+
+            el.addEventListener('ui-change', (e) => {
+                const { name, value } = e.detail;
+                if (name === 'ov-period') { ov.period = value; draw(); }
+                else if (name === 'ov-cat') { ov.category = value; draw(); }
+                else if (name === 'ov-currency') { state.currency = value; draw(); }
+                else if (name === 'ov-tab') {
+                    ov.tab = value;
+                    el.querySelectorAll('[data-ov-tab]').forEach((t) => t.classList.toggle('hidden', t.dataset.ovTab !== value));
+                    el.querySelector('[data-ov-tab-body]').scrollTop = 0;
                 }
             });
+
+            await draw();
         },
         leave() { destroyCharts(); },
         theme() { app.refresh(); },
@@ -1325,10 +1406,7 @@ const pages = {
 
             const renderHeader = () => {
                 const cycleHost = el.querySelector('[data-tx-cycle]');
-                cycleHost.innerHTML = `<div class="flex flex-wrap items-center gap-2">
-                    ${tv.allDates ? '' : cycleBar(state.cycle)}
-                    ${ui.segmented({ name: 'tx-range', value: tv.allDates ? 'all' : 'cycle', ground: true, options: [{ value: 'cycle', label: 'Cycle' }, { value: 'all', label: 'All Dates' }] })}
-                </div>`;
+                cycleHost.innerHTML = cycleBar(state.cycle, tv.allDates);
                 ui.icons(cycleHost);
             };
 
@@ -1503,22 +1581,24 @@ const pages = {
                     ui.icons(host);
                     return;
                 }
-                const th = 'px-3 pb-2 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
+                const th = 'px-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
                 const allChecked = data.transactions.every((t) => tv.selected.has(t.id));
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
-                        <th class="${th} w-10">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>
-                        <th class="${th} w-full">Transaction</th>
+                        <th class="${th} w-px">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>
+                        <th class="${th}">Transaction</th>
+                        <th class="${th} max-lg:hidden">Tags</th>
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-md:hidden">Date</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th}"></th>
+                        <th class="${th} w-px"></th>
                     </tr></thead>
                     <tbody>${data.transactions.map((tx) => {
                         const checked = tv.selected.has(tx.id);
+                        const tags = tx.tags?.length ? `<span class="flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : '';
                         return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
-                            <td class="px-3 py-2.5">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
-                            <td class="px-3 py-2.5">
+                            <td class="px-2 py-2.5 sm:px-3">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
+                            <td class="px-2 py-2.5 sm:px-3">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full min-w-0 rounded-lg text-left ${ui.cls.focus}">
                                     <span class="flex items-center gap-1.5">
                                         ${userAvatar(tx.userId, 'size-6 text-xs')}
@@ -1526,13 +1606,15 @@ const pages = {
                                         ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
                                         ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
                                     </span>
-                                    ${tx.notes ? `<span class="mt-0.5 block max-w-md truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
-                                    ${tx.tags?.length ? `<span class="mt-1 flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : ''}
+                                    ${tx.notes ? `<span class="mt-0.5 block w-0 min-w-full truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
+                                    <span class="mt-0.5 block text-xs text-overlay1 md:hidden"><span class="sm:hidden">${ui.esc(tx.category)} · </span>${fmtLocalDate(tx.date)}</span>
+                                    ${tags ? `<span class="mt-1 block lg:hidden">${tags}</span>` : ''}
                                 </button>
                             </td>
-                            <td class="px-3 py-2.5 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
-                            <td class="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
-                            <td class="px-3 py-2.5 text-right whitespace-nowrap">${renderAmount(tx)}</td>
+                            <td class="px-2 py-2.5 sm:px-3 max-lg:hidden">${tags}</td>
+                            <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
+                            <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
+                            <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap">${renderAmount(tx)}</td>
                             <td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>
                         </tr>`;
                     }).join('')}</tbody>
@@ -1597,8 +1679,7 @@ const pages = {
             el.addEventListener('ui-change', (e) => {
                 const { name, value } = e.detail;
                 if (applyFilter(name, value)) return;
-                if (name === 'tx-range') { tv.allDates = value === 'all'; fetchAndDraw(); }
-                else if (name === 'tx-currency-filter') { state.currency = value; fetchAndDraw(); }
+                if (name === 'tx-currency-filter') { state.currency = value; fetchAndDraw(); }
                 else if (name === 'tx-sort') { const [by, dir] = value.split(':'); tv.sortBy = by; tv.sortDir = dir; fetchAndDraw(); }
                 else if (name === 'tx-search') {
                     tv.search = value;
@@ -1680,43 +1761,60 @@ const pages = {
             return pinnedPage(titleHead('Recurring', `<div class="flex flex-wrap items-center gap-2">
                         ${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
                         ${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}
-                    </div>`), scrollBody('<ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>'));
+                    </div>`), scrollBody('<div data-rec-summary class="grid grid-cols-2 gap-3 empty:hidden"></div><section data-rec-list class="rounded-3xl bg-mantle p-2"></section>', '', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
             const draw = async () => {
                 const rules = await api.get(spaceUrl('/recurring'));
                 const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
+
+                const summary = el.querySelector('[data-rec-summary]');
+                const active = rules.filter((r) => r.active);
+                const perMonth = (type) => {
+                    const totals = new Map();
+                    for (const r of active.filter((x) => x.type === type)) totals.set(r.currency, (totals.get(r.currency) || 0) + r.amount * monthlyFactor(r));
+                    return [...totals].map(([cur, total]) => fmtMoney(total, cur)).join(' + ') || fmtMoney(0, state.config.defaultCurrency);
+                };
+                summary.innerHTML = active.length ? `${statTile('arrow-up-right', 'red', 'Expenses per month', perMonth('expense'))}${statTile('arrow-down-left', 'green', 'Income per month', perMonth('income'))}` : '';
+                ui.icons(summary);
+
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
-                    host.innerHTML = `<li class="${ui.cls.panel} p-6 sm:col-span-2 xl:col-span-3">${ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }), fill: false })}</li>`;
+                    host.innerHTML = ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }), fill: false });
                     ui.icons(host);
                     return;
                 }
-                host.innerHTML = `${filtered.map((r) => `<li><article class="flex h-full flex-col gap-4 rounded-3xl bg-mantle p-5">
-                    <header class="flex items-start gap-3">
-                        ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-6 text-xs')}<h3 data-tip="${ui.esc(r.name)}" data-tip-truncate class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
-                            <div class="mt-1 flex flex-wrap items-center gap-1.5">${ui.chip(r.category, { tone: catTone(r.category) })}${ui.status(r.active ? 'Active' : 'Paused', r.active ? 'green' : 'neutral')}</div>
-                        </div>
-                        <span class="shrink-0 font-mono text-[16px] font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
-                    </header>
-                    <dl class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
-                        <div class="min-w-0"><dt class="text-overlay1">Interval</dt><dd class="mt-0.5 text-sm text-subtext1">${ui.esc(intervalLabel(r))}</dd></div>
-                        <div class="min-w-0"><dt class="text-overlay1">Start Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${ui.fmtDate(r.startDate)}</dd></div>
-                        <div class="min-w-0"><dt class="text-overlay1">End Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.endDate ? ui.fmtDate(r.endDate) : 'Indefinite'}</dd></div>
-                        <div class="min-w-0"><dt class="text-overlay1">Last Generated</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.lastGeneratedDate ? ui.fmtDate(r.lastGeneratedDate) : 'Pending'}</dd></div>
-                    </dl>
-                    ${r.notes ? `<p class="line-clamp-2 text-xs text-overlay1">${ui.esc(r.notes)}</p>` : ''}
-                    <footer class="mt-auto flex flex-wrap items-center gap-2 pt-1">
-                        ${r.active
-                            ? ui.button('Pause', { icon: 'pause', size: 'sm', attrs: `data-rec-pause="${ui.esc(r.id)}"` })
-                            : ui.button('Resume', { icon: 'play', variant: 'success', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}
-                        ${ui.button('Edit', { icon: 'pencil', size: 'sm', variant: 'ghost', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}
-                        <span class="ml-auto">${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</span>
-                    </footer>
-                </article></li>`).join('')}`;
+                const th = 'px-2 pt-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
+                const next = (r) => (r.nextDate ? ui.fmtDate(r.nextDate) : r.active ? 'Ended' : 'Paused');
+                const interval = (r) => `${intervalLabel(r)}${r.endDate ? ` until ${ui.fmtDate(r.endDate)}` : ''}`;
+                host.innerHTML = `<table class="w-full border-separate border-spacing-0 text-sm">
+                    <thead><tr>
+                        <th class="${th}">Rule</th>
+                        <th class="${th} max-md:hidden">Interval</th>
+                        <th class="${th} max-sm:hidden">Category</th>
+                        <th class="${th} max-sm:hidden">Next</th>
+                        <th class="${th} text-right">Amount</th>
+                        <th class="${th} w-px"></th>
+                    </tr></thead>
+                    <tbody>${filtered.map((r) => `<tr class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl">
+                        <td class="px-2 py-2.5 sm:px-3">
+                            <span class="flex items-center gap-1.5">
+                                ${userAvatar(r.userId, 'size-6 text-xs')}
+                                <span class="min-w-0 font-medium text-text wrap-anywhere">${ui.esc(r.name)}</span>
+                                ${r.active ? '' : ui.status('Paused')}
+                            </span>
+                            <span class="mt-0.5 block text-xs text-overlay1 md:hidden">${ui.esc(interval(r))}<span class="sm:hidden"> · ${ui.esc(r.category)} · ${ui.esc(next(r))}</span></span>
+                        </td>
+                        <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap text-subtext0 max-md:hidden">${ui.esc(interval(r))}</td>
+                        <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(r.category, { tone: catTone(r.category) })}</td>
+                        <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-sm:hidden">${ui.esc(next(r))}</td>
+                        <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap font-mono text-sm font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</td>
+                        <td class="px-1 py-1 text-right whitespace-nowrap">${r.active
+                            ? ui.iconButton('pause', { tip: 'Pause', size: 'sm', attrs: `data-rec-pause="${ui.esc(r.id)}"` })
+                            : ui.iconButton('play', { tip: 'Resume', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</td>
+                    </tr>`).join('')}</tbody>
+                </table>`;
                 ui.icons(host);
 
                 host.onclick = async (e) => {
@@ -1770,164 +1868,6 @@ const pages = {
             ui.on('rec-add', () => openRecurringModal({ mode: 'create', onSaved: draw }));
             await draw();
         },
-    },
-
-    analysis: {
-        nav: ['Analysis', 'chart-line'],
-        render() {
-            if (!state.spaceId) return noSpacePage('Analysis');
-            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-3">
-                        <h1 class="font-display text-2xl text-text">Analysis</h1>
-                        ${ui.segmented({ name: 'an-period', value: state.analysis.period, ground: true, options: [
-                            { value: 'last_month', label: '1M' },
-                            { value: '6_months', label: '6M' },
-                            { value: 'ytd', label: 'YTD' },
-                            { value: '1_year', label: '1Y' },
-                            { value: 'all_time', label: 'All' },
-                        ] })}
-                    </div>
-                    <div data-an-filters class="flex flex-wrap items-center gap-2"></div>
-                </div>`, scrollBody('', 'data-an-body', 'flex flex-col gap-4'));
-        },
-        async mount(el) {
-            if (!state.spaceId) return;
-            const draw = async () => {
-                const params = new URLSearchParams({
-                    period: state.analysis.period,
-                    currency: state.currency || state.config.defaultCurrency,
-                    category: state.analysis.category,
-                    today: todayYMD(),
-                    tzOffset: String(tzOffset()),
-                });
-                const data = await api.get(spaceUrl(`/analysis?${params}`));
-                state.currency = data.currency;
-
-                const fHost = el.querySelector('[data-an-filters]');
-                fHost.innerHTML = `
-                    ${ui.select({ name: 'an-cat', value: state.analysis.category, pill: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...categoryOptions(state.analysis.category)] })}
-                    ${currencyPicker('an-cur', data)}`;
-                ui.icons(fHost);
-
-                const body = el.querySelector('[data-an-body]');
-                const s = data.summary;
-                const netTone = s.netCashflow >= 0 ? 'green' : 'red';
-                const expCats = data.categories.filter((c) => c.type === 'expense');
-                const tab = state.analysis.tab;
-
-                const categoriesHtml = expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
-                    const tone = catTone(c.category);
-                    return `<li class="flex flex-col gap-1.5">
-                        <div class="flex items-center justify-between gap-2 text-sm">
-                            <span class="flex min-w-0 items-center gap-2 text-text">${ui.dot(tone)}<span class="${ui.cls.rowText}">${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
-                            <span class="shrink-0 font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
-                        </div>
-                        ${ui.meter(c.percent, tone)}
-                    </li>`;
-                }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false });
-
-                const insightsHtml = `<div class="flex flex-col gap-5">
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
-                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                    </section>
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
-                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0">
-                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
-                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
-                            </div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                    </section>
-                </div>`;
-
-                body.innerHTML = `
-                    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        ${statTile('arrow-down-left', 'green', 'Total Income', fmtMoney(s.totalIncome, data.currency))}
-                        ${statTile('arrow-up-right', 'red', 'Total Expenses', fmtMoney(s.totalExpense, data.currency))}
-                        ${statTile('scale', netTone, 'Net Cashflow', fmtMoney(Math.abs(s.netCashflow), data.currency))}
-                        ${statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}
-                    </div>
-                    <div class="grid gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-5 lg:grid-rows-1">
-                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-3 lg:min-h-0">
-                            <header class="flex items-center justify-between gap-2">
-                                <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
-                                <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
-                            </header>
-                            ${data.series.length ? '<div class="relative h-72 w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
-                        </section>
-                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-2 lg:min-h-0">
-                            <header class="flex flex-wrap items-center justify-between gap-2">
-                                ${ui.segmented({ name: 'an-tab', value: tab, options: [{ value: 'categories', label: 'Categories', icon: 'folder' }, { value: 'insights', label: 'Insights', icon: 'lightbulb' }] })}
-                                <span data-an-tab-hint class="text-xs text-overlay1 ${tab === 'categories' ? '' : 'hidden'}">${expCats.length} expense categor${expCats.length === 1 ? 'y' : 'ies'}</span>
-                            </header>
-                            <div data-an-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-                                <div data-an-tab="categories" class="${tab === 'categories' ? '' : 'hidden'}">${categoriesHtml}</div>
-                                <div data-an-tab="insights" class="${tab === 'insights' ? '' : 'hidden'}">${insightsHtml}</div>
-                            </div>
-                        </section>
-                    </div>`;
-                ui.icons(body);
-
-                if (data.series.length) {
-                    destroyCharts();
-                    const canvas = body.querySelector('[data-an-chart]');
-                    state.charts.push(new Chart(canvas, {
-                        type: 'bar',
-                        data: {
-                            labels: data.series.map((p) => p.label),
-                            datasets: [
-                                { label: 'Income', data: data.series.map((p) => p.income), backgroundColor: ctpChart('green'), borderRadius: 8, maxBarThickness: 28, order: 1 },
-                                { label: 'Expenses', data: data.series.map((p) => p.expense), backgroundColor: ctpChart('red'), borderRadius: 8, maxBarThickness: 28, order: 1 },
-                                { label: 'Net', type: 'line', data: data.series.map((p) => p.net), borderColor: ctp('mauve'), backgroundColor: ctp('mauve'), borderWidth: 2.5, tension: 0.3, pointRadius: 3.5, order: 0 },
-                            ],
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            interaction: { mode: 'index', intersect: false },
-                            scales: {
-                                x: { grid: { display: false }, ticks: { color: ctp('overlay1') } },
-                                y: { grid: { color: ctp('surface0') }, ticks: { color: ctp('overlay1') } },
-                            },
-                            plugins: {
-                                legend: { labels: { color: ctp('subtext1'), usePointStyle: true, boxWidth: 8 } },
-                                tooltip: {
-                                    backgroundColor: ctp('crust'),
-                                    titleColor: ctp('text'),
-                                    bodyColor: ctp('subtext1'),
-                                    borderColor: ctp('surface1'),
-                                    borderWidth: 1,
-                                    callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${fmtMoney(ctx.raw, data.currency)}` },
-                                },
-                            },
-                        },
-                    }));
-                }
-            };
-
-            el.addEventListener('ui-change', (e) => {
-                const { name, value } = e.detail;
-                if (name === 'an-period') { state.analysis.period = value; draw(); }
-                else if (name === 'an-cat') { state.analysis.category = value; draw(); }
-                else if (name === 'an-cur') { state.currency = value; draw(); }
-                else if (name === 'an-tab') {
-                    state.analysis.tab = value;
-                    el.querySelectorAll('[data-an-tab]').forEach((t) => t.classList.toggle('hidden', t.dataset.anTab !== value));
-                    el.querySelector('[data-an-tab-hint]').classList.toggle('hidden', value !== 'categories');
-                    el.querySelector('[data-an-tab-body]').scrollTop = 0;
-                }
-            });
-
-            await draw();
-        },
-        leave() { destroyCharts(); },
-        theme() { app.refresh(); },
     },
 
     settings: {
@@ -2075,6 +2015,7 @@ const app = {
         ui.on('cycle-prev', () => shiftCycle(-1));
         ui.on('cycle-next', () => shiftCycle(1));
         ui.on('cycle-today', async () => { await loadCycle(); app.refresh(); });
+        ui.on('cycle-all-toggle', () => { state.txView.allDates = !state.txView.allDates; app.refresh(); });
         ui.on('sign-out', async () => {
             try { await api.post('/api/auth/logout', {}); } catch {}
             state.me = null;

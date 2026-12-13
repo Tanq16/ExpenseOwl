@@ -90,6 +90,11 @@ type RecurringRule struct {
 	TimezoneOffsetMin int      `json:"timezoneOffsetMin,omitzero"`
 }
 
+type RecurringRuleView struct {
+	RecurringRule
+	NextDate string `json:"nextDate,omitempty"`
+}
+
 type Currency struct {
 	Code   string `json:"code"`
 	Name   string `json:"name"`
@@ -126,6 +131,16 @@ type CycleInfo struct {
 	StartDate string `json:"startDate"`
 	EndDate   string `json:"endDate"`
 	Label     string `json:"label"`
+}
+
+type AnalysisQuery struct {
+	Period      string
+	StartDate   string
+	EndDate     string
+	Currency    string
+	Category    string
+	Today       string
+	TZOffsetMin int
 }
 
 type AnalysisSummary struct {
@@ -180,6 +195,7 @@ type AnalysisResult struct {
 	Series              []SeriesPoint       `json:"series"`
 	Categories          []CategoryBreakdown `json:"categories"`
 	Insights            AnalysisInsights    `json:"insights"`
+	Recent              []Transaction       `json:"recent"`
 }
 
 type BulkPatch struct {

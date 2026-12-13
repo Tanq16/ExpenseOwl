@@ -15,13 +15,12 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 ## Features
 
 - **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
-- **Overview and billing cycles**: Monthly category doughnut chart, cashflow stats, recent activity, and configurable billing cycle start day (`1-31`) with start-month or end-month labeling.
+- **Overview and analysis**: One dashboard over the current billing cycle, `6M`, `YTD`, `1Y`, or `All`, with income, expense, and net totals, a category doughnut for a cycle or an Income vs. Expense chart for longer periods, category breakdown, recent activity, largest expenses, and consistent spend insights. The billing cycle start day (`1-31`) is configurable, with start-month or end-month labeling.
 - **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk edits of type, category, and tags, bulk delete, and sticky "Add more" batch entry.
 - **Categories and tags**: One category list shared by income and expenses, starting from `Uncategorized`, with new categories created straight from the category picker and tag autocomplete from tags already in use.
 - **Native multi-currency**: Static ISO 4217 currency catalog formatted via `Intl.NumberFormat`, native currency per transaction, and exclusive single-currency filtering across tables and charts.
 - **Receipts and attachments**: Attach images and PDFs (up to 10 MB) to any transaction, with automatic browser-side `<canvas>` compression for images over 400 KB and a full-screen image viewer.
-- **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
-- **Analysis dashboard**: Time-series Income vs. Expense cashflow across `1M`, `6M`, `YTD`, `1Y`, and `All`, category breakdown meters, largest expenses, and consistent spend insights.
+- **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, next due dates, per-month expense and income totals, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
 - **Guided import and full backup**: CSV import with column mapping, duplicate skipping, and presets for ExpenseOwl v4, Actual Budget, Firefly III, YNAB, and Mint. Imported categories join the category list or optionally replace it. Exports cover CSV and full ZIP backup/restore.
 - **Self-contained UI and PWA**: Catppuccin Mocha dark theme with opt-in Light mode, self-hosted fonts and icons, and installable PWA support.
 
@@ -53,12 +52,6 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 | Desktop | Mobile |
 | :---: | :---: |
 | <img src="assets/recurring-desktop.png" alt="Recurring desktop" width="100%" /> | <img src="assets/recurring-mobile.png" alt="Recurring mobile" width="100%" /> |
-
-### Analysis
-
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="assets/analysis-desktop.png" alt="Analysis desktop" width="100%" /> | <img src="assets/analysis-mobile.png" alt="Analysis mobile" width="100%" /> |
 
 ### Settings
 

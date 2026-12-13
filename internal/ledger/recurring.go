@@ -90,7 +90,29 @@ func occurrenceAt(start time.Time, interval string, intervalDays, step int) time
 	}
 }
 
-func (s *Store) ListRecurringRules(spaceID string) ([]RecurringRule, error) {
+func (r RecurringRule) nextDate() string {
+	if !r.Active {
+		return ""
+	}
+	start, err := parseYMD(r.StartDate)
+	if err != nil {
+		return ""
+	}
+	step := 0
+	if lastGen, err := parseYMD(r.LastGeneratedDate); err == nil {
+		step = initialStep(start, lastGen, r.Interval, r.IntervalDays)
+		for !occurrenceAt(start, r.Interval, r.IntervalDays, step).After(lastGen) {
+			step++
+		}
+	}
+	occ := occurrenceAt(start, r.Interval, r.IntervalDays, step)
+	if end, err := parseYMD(r.EndDate); err == nil && occ.After(end) {
+		return ""
+	}
+	return formatYMD(occ)
+}
+
+func (s *Store) ListRecurringRules(spaceID string) ([]RecurringRuleView, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return nil, err
@@ -100,7 +122,12 @@ func (s *Store) ListRecurringRules(spaceID string) ([]RecurringRule, error) {
 	if sp.deleted {
 		return nil, ErrNotFound
 	}
-	return cloneConfig(sp.cfg).RecurringRules, nil
+	rules := cloneConfig(sp.cfg).RecurringRules
+	views := make([]RecurringRuleView, len(rules))
+	for i, r := range rules {
+		views[i] = RecurringRuleView{RecurringRule: r, NextDate: r.nextDate()}
+	}
+	return views, nil
 }
 
 func (s *Store) CreateRecurringRule(spaceID string, rule RecurringRule, todayYMD string) (RecurringRule, error) {

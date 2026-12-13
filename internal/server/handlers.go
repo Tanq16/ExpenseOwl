@@ -363,14 +363,15 @@ func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request, a
 
 func (s *Server) handleAnalysis(w http.ResponseWriter, r *http.Request, a auth.Access) {
 	q := r.URL.Query()
-	res, err := s.store.Analyze(
-		a.Space,
-		q.Get("period"),
-		q.Get("currency"),
-		q.Get("category"),
-		queryToday(r),
-		queryTZOffset(r),
-	)
+	res, err := s.store.Analyze(a.Space, ledger.AnalysisQuery{
+		Period:      q.Get("period"),
+		StartDate:   q.Get("start"),
+		EndDate:     q.Get("end"),
+		Currency:    q.Get("currency"),
+		Category:    q.Get("category"),
+		Today:       queryToday(r),
+		TZOffsetMin: queryTZOffset(r),
+	})
 	if err != nil {
 		writeError(w, r, err)
 		return

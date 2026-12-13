@@ -78,11 +78,11 @@ type RecurringRule struct {
 	Notes             string   `json:"notes"`
 	StartDate         string   `json:"startDate"`
 	Interval          string   `json:"interval"`
-	IntervalDays      int      `json:"intervalDays,omitempty"`
+	IntervalDays      int      `json:"intervalDays,omitzero"`
 	Active            bool     `json:"active"`
 	EndDate           string   `json:"endDate,omitempty"`
 	LastGeneratedDate string   `json:"lastGeneratedDate,omitempty"`
-	TimezoneOffsetMin int      `json:"timezoneOffsetMin,omitempty"`
+	TimezoneOffsetMin int      `json:"timezoneOffsetMin,omitzero"`
 }
 
 type Currency struct {
@@ -185,7 +185,7 @@ type ImportRequest struct {
 type ImportResult struct {
 	Imported int      `json:"imported"`
 	Skipped  int      `json:"skipped"`
-	Errors   []string `json:"errors,omitzero"`
+	Errors   []string `json:"errors,omitempty"`
 }
 
 type ExportBundle struct {

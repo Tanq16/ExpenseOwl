@@ -62,7 +62,7 @@ type User struct {
 	PasswordHash       string `json:"password_hash"`
 	Admin              bool   `json:"admin"`
 	TOTPSecret         string `json:"totp_secret,omitempty"`
-	TOTPLastStep       int64  `json:"totp_last_step,omitempty"`
+	TOTPLastStep       int64  `json:"totp_last_step,omitzero"`
 	MustChangePassword bool   `json:"must_change_password"`
 	FailedAttempts     int    `json:"failed_attempts"`
 	Locked             bool   `json:"locked"`

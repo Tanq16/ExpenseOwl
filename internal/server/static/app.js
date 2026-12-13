@@ -23,7 +23,9 @@ const state = {
     analysis: {
         period: '6_months',
         category: '',
+        tab: 'categories',
     },
+    settingsTab: 'ledger',
     charts: [],
 };
 
@@ -37,6 +39,11 @@ const userAvatar = (uid, size = 'size-6 text-[11px]') => {
 };
 const spaceUrl = (path) => `/api/spaces/${encodeURIComponent(state.spaceId)}${path}`;
 const noSpaceEmpty = () => `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'wallet', title: 'No ledger assigned', hint: 'Ask your admin to add you to a personal or shared account.', fill: false })}</section>`;
+const pinnedPage = (head, body) => `<div class="flex h-full min-h-0 flex-col gap-4">${head}${body}</div>`;
+const scrollBody = (inner, attrs = '', cls = '') => `<div data-scroll="lane" ${attrs} class="-mr-3.5 min-h-0 flex-1 overflow-y-auto ${cls}">${inner}</div>`;
+const titleHead = (title, right = '') => `<div class="flex shrink-0 flex-wrap items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">${title}</h1>${right}</div>`;
+const noSpacePage = (title) => pinnedPage(titleHead(title), scrollBody(noSpaceEmpty()));
+const statTile = (icon, tone, label, value, valueTone = tone) => `<div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile(icon, tone)}<div class="min-w-0"><p class="text-xs text-overlay1">${label}</p><p class="truncate font-display text-lg ${ui.tone.text(valueTone)} tabular-nums sm:text-2xl">${ui.esc(value)}</p></div></div>`;
 
 const api = {
     async req(url, opts = {}) {
@@ -283,6 +290,12 @@ function currencyOptions(codes) {
         const c = byCode.get(code);
         return { value: code, label: c ? `${c.code} (${c.symbol})` : code, hint: c ? c.name : '' };
     });
+}
+
+function currencyPicker(name, data) {
+    const codes = data.availableCurrencies || [];
+    if (codes.length === 1 && codes[0] === data.currency) return '';
+    return ui.select({ name, value: data.currency, pill: true, icon: 'coins', options: currencyOptions(codes) });
 }
 
 function allCurrencyOptions() {
@@ -1133,23 +1146,15 @@ const pages = {
     overview: {
         nav: ['Overview', 'layout-dashboard'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Overview</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center gap-3">
+            if (!state.spaceId) return noSpacePage('Overview');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
                     <span data-cycle-host class="max-lg:order-last max-lg:w-full"></span>
                     <div class="flex items-center gap-2 lg:ml-auto">
-                        <span data-cur-host></span>
+                        <span data-cur-host class="empty:hidden"></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
-                </div>
-                <div data-overview-body class="flex flex-col gap-4"></div>
-            </div>`;
+                </div>`, scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1167,7 +1172,7 @@ const pages = {
             state.currency = data.currency;
 
             const curHost = el.querySelector('[data-cur-host]');
-            curHost.innerHTML = ui.select({ name: 'ov-currency', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+            curHost.innerHTML = currencyPicker('ov-currency', data);
             ui.icons(curHost);
 
             el.addEventListener('ui-change', (e) => {
@@ -1180,10 +1185,10 @@ const pages = {
             const body = el.querySelector('[data-overview-body]');
             const netTone = data.netBalance >= 0 ? 'green' : 'red';
             const statsHtml = `<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalIncome, data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalExpense, data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('wallet', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Balance</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(data.netBalance), data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('receipt-text', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Transactions</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${data.transactions.length}</p></div></div>
+                ${statTile('arrow-down-left', 'green', 'Income', fmtMoney(data.totalIncome, data.currency))}
+                ${statTile('arrow-up-right', 'red', 'Expenses', fmtMoney(data.totalExpense, data.currency))}
+                ${statTile('wallet', netTone, 'Net Balance', fmtMoney(Math.abs(data.netBalance), data.currency))}
+                ${statTile('receipt-text', 'mauve', 'Transactions', data.transactions.length, 'neutral')}
             </div>`;
 
             const expByCat = new Map();
@@ -1195,7 +1200,7 @@ const pages = {
 
             const recent = data.transactions.slice(0, 10);
             const recentHtml = recent.length
-                ? `<ul class="flex flex-col gap-1">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
+                ? `<ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
                     ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
                     <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
@@ -1212,9 +1217,9 @@ const pages = {
                 : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
 
             const breakdownHtml = catEntries.length
-                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr]">
-                    <div class="relative mx-auto h-52 w-52"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
-                    <ul class="flex flex-col gap-1">${catEntries.map(([cat, total]) => {
+                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr] lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-1 lg:items-stretch">
+                    <div class="relative mx-auto size-52 lg:size-full lg:min-h-0"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
+                    <ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:overflow-y-auto">${catEntries.map(([cat, total]) => {
                         const pct = data.totalExpense > 0 ? (total / data.totalExpense) * 100 : 0;
                         const tone = catTone(cat);
                         return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50">
@@ -1228,12 +1233,12 @@ const pages = {
                 : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.', fill: false });
 
             body.innerHTML = `${statsHtml}
-                <div class="grid items-start gap-4 lg:grid-cols-12">
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7">
+                <div class="grid items-start gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-12 lg:grid-rows-1 lg:items-stretch">
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7 lg:min-h-0">
                         <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Expense Breakdown</h2><span class="text-xs text-overlay1">${ui.esc(data.currency)}</span></header>
                         ${breakdownHtml}
                     </section>
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5">
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
                         <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-blue hover:underline">View all</a></header>
                         ${recentHtml}
                     </section>
@@ -1297,27 +1302,19 @@ const pages = {
         nav: ['Transactions', 'receipt-text'],
         away: null,
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Transactions</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div class="flex h-full min-h-0 flex-col gap-4">
-                <div class="flex shrink-0 flex-wrap items-center gap-3">
+            if (!state.spaceId) return noSpacePage('Transactions');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Transactions</h1>
                     <span data-tx-cycle class="max-lg:order-last max-lg:w-full"></span>
                     <div class="flex items-center gap-2 lg:ml-auto">
-                        <span data-tx-cur></span>
+                        <span data-tx-cur class="empty:hidden"></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
-                </div>
-                <section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
-                    <div data-tx-toolbar class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 pb-3"></div>
+                </div>`, `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
+                    <div data-tx-toolbar class="flex shrink-0 items-center gap-2 px-4 pt-4 pb-3 sm:flex-wrap"></div>
                     <div data-tx-bulk class="hidden shrink-0 items-center gap-2 px-4 pb-3"></div>
                     <div data-tx-table-host class="relative flex min-h-0 flex-1 flex-col px-2 pb-2"></div>
-                </section>
-            </div>`;
+                </section>`);
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1337,9 +1334,98 @@ const pages = {
             let lastData = null;
             let searchTimer;
             this.away.signal.addEventListener('abort', () => clearTimeout(searchTimer));
+            let filterUI = null;
             const tb = el.querySelector('[data-tx-toolbar]');
-            tb.innerHTML = `<div class="min-w-56 flex-1" data-tx-search-host>${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div><div class="contents" data-tx-filters></div>`;
+            const badge = (scope) => `<span data-filter-count="${scope}" hidden class="pointer-events-none absolute -top-1.5 -right-1.5 ${ui.cls.count} bg-mauve text-crust ${scope === 'phone' ? 'sm:hidden' : 'max-sm:hidden'}"></span>`;
+            tb.innerHTML = `<div class="min-w-0 flex-1 sm:min-w-56">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div>
+                <span data-tx-inline class="contents"></span>
+                <span class="relative inline-flex">${ui.button('Filter', { icon: 'list-filter', size: 'sm', collapse: true, action: 'tx-filter-open', attrs: 'aria-haspopup="dialog" aria-expanded="false"' })}${badge('phone')}${badge('desk')}</span>
+                ${ui.select({ name: 'tx-sort', value: `${tv.sortBy}:${tv.sortDir}`, pill: true, size: 'sm', collapse: true, icon: 'arrow-down-up', options: [
+                    { value: 'date:desc', label: 'Newest first' },
+                    { value: 'date:asc', label: 'Oldest first' },
+                    { value: 'amount:desc', label: 'Highest amount' },
+                    { value: 'amount:asc', label: 'Lowest amount' },
+                ] })}
+                <span data-tx-clear class="contents"></span>`;
             ui.icons(tb);
+
+            const shared = isSharedSpace();
+            const typeTrack = () => ui.segmented({ name: 'txf-type', value: tv.type, full: true, options: [{ value: 'all', label: 'All' }, { value: 'expense', label: 'Expenses' }, { value: 'income', label: 'Income' }] });
+            const catSelect = (name, extra = {}) => ui.select({ name, value: tv.category, searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...categoryOptions(tv.category)], ...extra });
+            const userSelect = (name, extra = {}) => ui.select({ name, value: tv.user, icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...currentSpace().members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))], ...extra });
+            const tagList = () => [{ value: '', label: 'All tags' }, ...(lastData?.availableTags || []).map((t) => ({ value: t, label: t }))];
+            const filterKeys = { 'tx-cat-filter': 'category', 'tx-user-filter': 'user', 'txf-type': 'type', 'txf-cat': 'category', 'txf-tag': 'tag', 'txf-user': 'user' };
+            const applyFilter = (name, value) => {
+                const key = filterKeys[name];
+                if (!key) return false;
+                tv[key] = value;
+                fetchAndDraw();
+                return true;
+            };
+            const resetFilters = () => {
+                tv.type = 'all';
+                tv.category = '';
+                tv.tag = '';
+                tv.user = '';
+            };
+
+            const sheetBody = () => `<div class="grid gap-4 pt-1">
+                ${ui.field('Type', typeTrack(), { group: true })}
+                ${ui.field('Category', catSelect('txf-cat', { placeholder: 'All categories' }))}
+                ${lastData?.availableTags.length ? ui.field('Tags', ui.select({ name: 'txf-tag', value: tv.tag, searchable: true, icon: 'tag', placeholder: 'All tags', options: tagList() })) : ''}
+                ${shared ? ui.field('Users', userSelect('txf-user', { placeholder: 'All users' })) : ''}
+            </div>`;
+            const openFilterSheet = () => {
+                const m = ui.modal.open({
+                    title: 'Filters',
+                    icon: 'list-filter',
+                    size: 'sm',
+                    body: sheetBody(),
+                    footer: `${ui.button('Clear', { variant: 'ghost', icon: 'x', attrs: 'data-txf-clear' })}${ui.button('Done', { variant: 'primary', attrs: 'data-close' })}`,
+                });
+                m.el.addEventListener('ui-change', (e) => applyFilter(e.detail.name, e.detail.value));
+                m.el.addEventListener('click', (e) => {
+                    if (e.target.closest('[data-close]')) return m.close();
+                    if (!e.target.closest('[data-txf-clear]')) return;
+                    resetFilters();
+                    const body = m.el.querySelector('[data-modal-body]');
+                    body.innerHTML = sheetBody();
+                    ui.icons(body);
+                    fetchAndDraw();
+                });
+            };
+
+            const tagRows = () => {
+                const tags = tagList();
+                if (tags.length === 1) return '<li class="px-3 py-4 text-center text-sm text-overlay1">No tags yet</li>';
+                return tags.map((t) => {
+                    const on = t.value === tv.tag;
+                    return `<li role="option" aria-selected="${on}" data-txf-tag="${ui.esc(t.value)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-surface0 ${on ? 'text-text' : 'text-subtext0'}"><i data-lucide="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate ${t.value ? 'font-mono' : ''}">${ui.esc(t.label)}</span>${on ? '<i data-lucide="check" class="size-4 shrink-0 text-mauve"></i>' : ''}</li>`;
+                }).join('');
+            };
+            const openFilterPop = (anchor) => {
+                anchor.setAttribute('aria-expanded', 'true');
+                const pop = ui.popover.open(anchor, `<div class="flex flex-col gap-3 p-1.5">
+                    ${ui.field('Type', typeTrack(), { group: true })}
+                    <div class="flex flex-col gap-1.5"><span class="${ui.cls.label} px-1">Tags</span><ul role="listbox" data-scroll="lane" class="-mr-1.5 max-h-64 overflow-y-auto">${tagRows()}</ul></div>
+                </div>`, { align: 'end', width: 300, onClose: () => { anchor.setAttribute('aria-expanded', 'false'); filterUI = null; } });
+                filterUI = pop;
+                pop.addEventListener('ui-change', (e) => applyFilter(e.detail.name, e.detail.value));
+                pop.addEventListener('click', (e) => {
+                    const li = e.target.closest('[data-txf-tag]');
+                    if (!li) return;
+                    tv.tag = li.dataset.txfTag;
+                    const list = pop.querySelector('ul');
+                    list.innerHTML = tagRows();
+                    ui.icons(list);
+                    fetchAndDraw();
+                });
+            };
+            ui.on('tx-filter-open', (b) => {
+                if (filterUI?.isConnected) return ui.popover.close();
+                if (matchMedia('(min-width: 40rem)').matches) openFilterPop(b);
+                else openFilterSheet();
+            });
 
             const fetchAndDraw = async () => {
                 renderHeader();
@@ -1364,36 +1450,29 @@ const pages = {
                 tv.items = data.transactions;
 
                 const curHost = el.querySelector('[data-tx-cur]');
-                curHost.innerHTML = ui.select({ name: 'tx-currency-filter', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+                curHost.innerHTML = currencyPicker('tx-currency-filter', data);
                 ui.icons(curHost);
 
-                drawToolbar(data);
+                drawToolbar();
                 drawTable(data);
                 drawBulk();
             };
 
-            const drawToolbar = (data) => {
-                const filters = el.querySelector('[data-tx-filters]');
-                const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.user || tv.search;
-                const sortVal = `${tv.sortBy}:${tv.sortDir}`;
-                const members = currentSpace()?.members || [];
-                filters.innerHTML = `
-                    ${ui.tonePills({ name: 'tx-type-filter', value: tv.type, options: [
-                        { value: 'all', label: 'All' },
-                        { value: 'expense', label: 'Expenses', tone: 'red' },
-                        { value: 'income', label: 'Income', tone: 'green' },
-                    ] })}
-                    ${ui.select({ name: 'tx-cat-filter', value: tv.category, pill: true, size: 'sm', searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...categoryOptions(tv.category)] })}
-                    ${data.availableTags.length ? ui.select({ name: 'tx-tag-filter', value: tv.tag, pill: true, size: 'sm', searchable: true, icon: 'tag', placeholder: 'Tag', options: [{ value: '', label: 'All tags' }, ...data.availableTags.map((t) => ({ value: t, label: t }))] }) : ''}
-                    ${members.length > 1 ? ui.select({ name: 'tx-user-filter', value: tv.user, pill: true, size: 'sm', icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))] }) : ''}
-                    ${ui.select({ name: 'tx-sort', value: sortVal, pill: true, size: 'sm', icon: 'arrow-down-up', options: [
-                        { value: 'date:desc', label: 'Newest first' },
-                        { value: 'date:asc', label: 'Oldest first' },
-                        { value: 'amount:desc', label: 'Highest amount' },
-                        { value: 'amount:asc', label: 'Lowest amount' },
-                    ] })}
-                    ${hasFilter ? ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' }) : ''}`;
-                ui.icons(filters);
+            const drawToolbar = () => {
+                const inline = el.querySelector('[data-tx-inline]');
+                inline.innerHTML = `<span class="max-sm:hidden">${catSelect('tx-cat-filter', { pill: true, size: 'sm' })}</span>
+                    ${shared ? `<span class="max-sm:hidden">${userSelect('tx-user-filter', { pill: true, size: 'sm' })}</span>` : ''}`;
+                ui.icons(inline);
+                const typeOn = Number(tv.type !== 'all');
+                const counts = { desk: typeOn + Number(Boolean(tv.tag)), phone: typeOn + Number(Boolean(tv.tag)) + Number(Boolean(tv.category)) + Number(Boolean(tv.user)) };
+                for (const [scope, n] of Object.entries(counts)) {
+                    const b = el.querySelector(`[data-filter-count="${scope}"]`);
+                    b.textContent = String(n);
+                    b.hidden = !n;
+                }
+                const clear = el.querySelector('[data-tx-clear]');
+                clear.innerHTML = counts.phone || tv.search ? `<span class="max-sm:hidden">${ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' })}</span>` : '';
+                ui.icons(clear);
             };
 
             const drawBulk = () => {
@@ -1516,12 +1595,9 @@ const pages = {
 
             el.addEventListener('ui-change', (e) => {
                 const { name, value } = e.detail;
+                if (applyFilter(name, value)) return;
                 if (name === 'tx-range') { tv.allDates = value === 'all'; fetchAndDraw(); }
                 else if (name === 'tx-currency-filter') { state.currency = value; fetchAndDraw(); }
-                else if (name === 'tx-type-filter') { tv.type = value; fetchAndDraw(); }
-                else if (name === 'tx-cat-filter') { tv.category = value; fetchAndDraw(); }
-                else if (name === 'tx-tag-filter') { tv.tag = value; fetchAndDraw(); }
-                else if (name === 'tx-user-filter') { tv.user = value; fetchAndDraw(); }
                 else if (name === 'tx-sort') { const [by, dir] = value.split(':'); tv.sortBy = by; tv.sortDir = dir; fetchAndDraw(); }
                 else if (name === 'tx-search') {
                     tv.search = value;
@@ -1572,10 +1648,7 @@ const pages = {
 
             ui.on('tx-filter-cat', (b) => { tv.category = b.dataset.cat; fetchAndDraw(); });
             ui.on('tx-clear-filters', () => {
-                tv.type = 'all';
-                tv.category = '';
-                tv.tag = '';
-                tv.user = '';
+                resetFilters();
                 tv.search = '';
                 const sInput = el.querySelector('[data-name="tx-search"]');
                 if (sInput) sInput.value = '';
@@ -1602,22 +1675,11 @@ const pages = {
     recurring: {
         nav: ['Recurring', 'repeat'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Recurring</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                    <h1 class="font-display text-2xl text-text">Recurring</h1>
-                    <div class="flex flex-wrap items-center gap-2">
+            if (!state.spaceId) return noSpacePage('Recurring');
+            return pinnedPage(titleHead('Recurring', `<div class="flex flex-wrap items-center gap-2">
                         ${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
                         ${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}
-                    </div>
-                </div>
-                <ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>
-            </div>`;
+                    </div>`), scrollBody('<ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1712,14 +1774,8 @@ const pages = {
     analysis: {
         nav: ['Analysis', 'chart-line'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Analysis</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            if (!state.spaceId) return noSpacePage('Analysis');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-3">
                         <h1 class="font-display text-2xl text-text">Analysis</h1>
                         ${ui.segmented({ name: 'an-period', value: state.analysis.period, ground: true, options: [
@@ -1731,9 +1787,7 @@ const pages = {
                         ] })}
                     </div>
                     <div data-an-filters class="flex flex-wrap items-center gap-2"></div>
-                </div>
-                <div data-an-body class="flex flex-col gap-4"></div>
-            </div>`;
+                </div>`, scrollBody('', 'data-an-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1751,61 +1805,70 @@ const pages = {
                 const fHost = el.querySelector('[data-an-filters]');
                 fHost.innerHTML = `
                     ${ui.select({ name: 'an-cat', value: state.analysis.category, pill: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...categoryOptions(state.analysis.category)] })}
-                    ${ui.select({ name: 'an-cur', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) })}`;
+                    ${currencyPicker('an-cur', data)}`;
                 ui.icons(fHost);
 
                 const body = el.querySelector('[data-an-body]');
                 const s = data.summary;
                 const netTone = s.netCashflow >= 0 ? 'green' : 'red';
                 const expCats = data.categories.filter((c) => c.type === 'expense');
+                const tab = state.analysis.tab;
+
+                const categoriesHtml = expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
+                    const tone = catTone(c.category);
+                    return `<li class="flex flex-col gap-1.5">
+                        <div class="flex items-center justify-between gap-2 text-sm">
+                            <span class="flex min-w-0 items-center gap-2 text-text">${ui.dot(tone)}<span class="${ui.cls.rowText}">${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
+                            <span class="shrink-0 font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
+                        </div>
+                        ${ui.meter(c.percent, tone)}
+                    </li>`;
+                }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false });
+
+                const insightsHtml = `<div class="flex flex-col gap-5">
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
+                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
+                    </section>
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
+                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0">
+                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
+                            </div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
+                    </section>
+                </div>`;
 
                 body.innerHTML = `
                     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalIncome, data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalExpense, data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('scale', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Cashflow</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(s.netCashflow), data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('piggy-bank', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Avg Monthly Spend</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.avgMonthlySpend, data.currency))}</p></div></div>
+                        ${statTile('arrow-down-left', 'green', 'Total Income', fmtMoney(s.totalIncome, data.currency))}
+                        ${statTile('arrow-up-right', 'red', 'Total Expenses', fmtMoney(s.totalExpense, data.currency))}
+                        ${statTile('scale', netTone, 'Net Cashflow', fmtMoney(Math.abs(s.netCashflow), data.currency))}
+                        ${statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}
                     </div>
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <header class="flex items-center justify-between gap-2">
-                            <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
-                            <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
-                        </header>
-                        ${data.series.length ? '<div class="relative h-72 w-full"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
-                    </section>
-                    <div class="grid items-start gap-4 lg:grid-cols-2">
-                        <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                            <header class="flex items-center justify-between"><h2 class="font-display text-[16px] font-medium text-text">Category Breakdown</h2><span class="text-xs text-overlay1">${expCats.length} expense categories</span></header>
-                            ${expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
-                                const tone = catTone(c.category);
-                                return `<li class="flex flex-col gap-1.5">
-                                    <div class="flex items-center justify-between gap-2 text-sm">
-                                        <span class="flex items-center gap-2 text-text">${ui.dot(tone)}<span>${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
-                                        <span class="font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
-                                    </div>
-                                    ${ui.meter(c.percent, tone)}
-                                </li>`;
-                            }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false })}
+                    <div class="grid gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-5 lg:grid-rows-1">
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-3 lg:min-h-0">
+                            <header class="flex items-center justify-between gap-2">
+                                <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
+                                <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
+                            </header>
+                            ${data.series.length ? '<div class="relative h-72 w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
                         </section>
-                        <section class="${ui.cls.panel} flex flex-col gap-5 p-5">
-                            <header><h2 class="font-display text-[16px] font-medium text-text">Insights</h2></header>
-                            <section class="flex flex-col gap-2">
-                                <p class="${ui.cls.label} px-1">Largest Expenses</p>
-                                ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                                    <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
-                                    <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
-                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                            </section>
-                            <section class="flex flex-col gap-2">
-                                <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
-                                ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                                    <div class="min-w-0">
-                                        <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
-                                        <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
-                                    </div>
-                                    <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
-                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                            </section>
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-2 lg:min-h-0">
+                            <header class="flex flex-wrap items-center justify-between gap-2">
+                                ${ui.segmented({ name: 'an-tab', value: tab, options: [{ value: 'categories', label: 'Categories', icon: 'folder' }, { value: 'insights', label: 'Insights', icon: 'lightbulb' }] })}
+                                <span data-an-tab-hint class="text-xs text-overlay1 ${tab === 'categories' ? '' : 'hidden'}">${expCats.length} expense categor${expCats.length === 1 ? 'y' : 'ies'}</span>
+                            </header>
+                            <div data-an-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                                <div data-an-tab="categories" class="${tab === 'categories' ? '' : 'hidden'}">${categoriesHtml}</div>
+                                <div data-an-tab="insights" class="${tab === 'insights' ? '' : 'hidden'}">${insightsHtml}</div>
+                            </div>
                         </section>
                     </div>`;
                 ui.icons(body);
@@ -1852,6 +1915,12 @@ const pages = {
                 if (name === 'an-period') { state.analysis.period = value; draw(); }
                 else if (name === 'an-cat') { state.analysis.category = value; draw(); }
                 else if (name === 'an-cur') { state.currency = value; draw(); }
+                else if (name === 'an-tab') {
+                    state.analysis.tab = value;
+                    el.querySelectorAll('[data-an-tab]').forEach((t) => t.classList.toggle('hidden', t.dataset.anTab !== value));
+                    el.querySelector('[data-an-tab-hint]').classList.toggle('hidden', value !== 'categories');
+                    el.querySelector('[data-an-tab-body]').scrollTop = 0;
+                }
             });
 
             await draw();
@@ -1867,56 +1936,44 @@ const pages = {
             const hasSpace = Boolean(state.spaceId && cfg);
             const settingRow = (label, hint, control) => `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
 
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            const tab = hasSpace ? state.settingsTab : 'account';
+            const panel = (title, body) => `<section class="${ui.cls.panel} flex flex-col gap-4 p-5"><h2 class="font-display text-[16px] font-medium text-text">${title}</h2>${body}</section>`;
+            const group = (key, panels) => `<div data-set-tab="${key}" class="grid items-start gap-4 lg:grid-cols-2 ${tab === key ? '' : 'hidden'}">${panels}</div>`;
+
+            const ledger = hasSpace ? group('ledger', `
+                ${panel('General & Billing Cycle', `
+                    ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
+                    ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
+                    ${settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}`)}
+                ${panel('Categories', `
+                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, { tone: catTone(c), remove: c === 'Uncategorized' ? '' : 'cat-del' })).join('')}</div>
+                    <form data-add-cat class="flex gap-2">
+                        <div class="flex-1">${ui.input({ name: 'new-cat', placeholder: 'Add category' })}</div>
+                        ${ui.button('Add', { icon: 'plus', type: 'submit' })}
+                    </form>`)}
+                ${panel('Import & Export', `<div class="flex flex-wrap gap-2">
+                    ${ui.button('Guided Import', { icon: 'file-up', action: 'open-import' })}
+                    ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
+                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}
+                    ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
+                </div>`)}`) : '';
+
+            const account = group('account', `
+                ${authUI.renderPasswordPanel()}
+                ${authUI.renderMFAPanel(state.me)}
+                ${authUI.renderTokensPanel()}
+                ${panel('Appearance', settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() })))}`);
+
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3">
                         <h1 class="font-display text-2xl text-text">Settings</h1>
                         ${state.me ? ui.chip(state.me.username, { icon: 'user-round' }) : ''}
                     </div>
-                    ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                </div>
-                <div class="grid items-start gap-4 lg:grid-cols-2">
-                    ${hasSpace ? `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">General & Billing Cycle</h2>
-                        ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
-                        ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
-                        ${settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}
-                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Categories</h2>
-                        <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, { tone: catTone(c), remove: c === 'Uncategorized' ? '' : 'cat-del' })).join('')}</div>
-                        <form data-add-cat class="flex gap-2">
-                            <div class="flex-1">${ui.input({ name: 'new-cat', placeholder: 'Add category' })}</div>
-                            ${ui.button('Add', { icon: 'plus', type: 'submit' })}
-                        </form>
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Import</h2>
-                        <div class="flex flex-wrap gap-2">
-                            ${ui.button('Guided Import', { icon: 'file-up', variant: 'primary', action: 'open-import' })}
-                        </div>
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Export & Backup</h2>
-                        <div class="flex flex-wrap gap-2">
-                            ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
-                            ${ui.button('Full ZIP Backup', { icon: 'archive', variant: 'primary', action: 'exp-zip' })}
-                            ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
-                        </div>
-                    </section>` : `<section class="${ui.cls.panel} flex flex-col gap-4 p-5 lg:col-span-2">
-                        <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
-                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
-                    </section>`}
-
-                    ${authUI.renderPasswordPanel()}
-                    ${authUI.renderMFAPanel(state.me)}
-                    ${authUI.renderTokensPanel()}
-                </div>
-            </div>`;
+                    <div class="flex items-center gap-2">
+                        ${hasSpace ? ui.segmented({ name: 'set-tab', value: tab, ground: true, options: [{ value: 'ledger', label: 'Ledger', icon: 'wallet' }, { value: 'account', label: 'Account', icon: 'user-round' }] }) : ''}
+                        ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
+                    </div>
+                </div>`, scrollBody(`${ledger}${account}`, 'data-set-body'));
         },
         async mount(el) {
             const saveSettings = async (patch) => {
@@ -1934,6 +1991,11 @@ const pages = {
                     if (d >= 1 && d <= 31) saveSettings({ cycleStartDay: d });
                 } else if (name === 'set-cycle-label') saveSettings({ cycleLabel: value });
                 else if (name === 'set-light') ui.theme.set(value);
+                else if (name === 'set-tab') {
+                    state.settingsTab = value;
+                    el.querySelectorAll('[data-set-tab]').forEach((g) => g.classList.toggle('hidden', g.dataset.setTab !== value));
+                    el.querySelector('[data-set-body]').scrollTop = 0;
+                }
                 else if (name === 'restore-zip') {
                     const file = value[0];
                     if (!file) return;

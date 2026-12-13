@@ -211,18 +211,6 @@ const ui = {
         </span>`;
     },
 
-    tonePills({ name, value, options, ground = false }) {
-        const fill = ui.tracks[ground ? 'ground' : 'panel'];
-        return `<span role="radiogroup" data-ui="radiogroup" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full ${fill.track} p-1">
-            ${options.map((o) => {
-                const on = o.value === value;
-                const t = o.tone || 'neutral';
-                const onCls = t === 'neutral' ? `${fill.on} aria-checked:text-text` : `aria-checked:bg-${t}/15 aria-checked:text-${t}`;
-                return `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-overlay1 transition-colors hover:text-text ${onCls} ${ui.cls.focus}">${o.icon ? `<i data-lucide="${o.icon}" class="size-3.5"></i>` : ui.dot(t === 'neutral' ? 'overlay0' : t)}${ui.esc(o.label)}</button>`;
-            }).join('')}
-        </span>`;
-    },
-
     choices({ name, value, options, columns = 1 }) {
         const grid = { 1: 'grid-cols-1', 2: 'grid-cols-1 sm:grid-cols-2', 3: 'grid-cols-1 sm:grid-cols-3' }[columns];
         return `<span role="radiogroup" data-ui="radiogroup" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" class="grid ${grid} gap-2">

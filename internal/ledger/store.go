@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -121,7 +122,7 @@ func (s *spaceStore) loadConfigLocked() error {
 	data, err := os.ReadFile(s.configPath)
 	if errors.Is(err, os.ErrNotExist) {
 		s.cfg = DefaultConfig()
-		return s.saveConfigLocked()
+		return s.saveConfigValueLocked(s.cfg)
 	}
 	if err != nil {
 		return err
@@ -140,10 +141,6 @@ func (s *spaceStore) saveConfigValueLocked(cfg Config) error {
 		return err
 	}
 	return writeFileAtomic(s.configPath, data)
-}
-
-func (s *spaceStore) saveConfigLocked() error {
-	return s.saveConfigValueLocked(s.cfg)
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -811,6 +808,7 @@ func (s *spaceStore) removeAttachmentFilesLocked(atts []Attachment) {
 	}
 	root, err := os.OpenRoot(s.attachmentsDir)
 	if err != nil {
+		slog.Error("failed to open attachments directory", "dir", s.attachmentsDir, "err", err)
 		return
 	}
 	defer root.Close()
@@ -818,52 +816,51 @@ func (s *spaceStore) removeAttachmentFilesLocked(atts []Attachment) {
 		if a.ID == "" || a.Ext == "" {
 			continue
 		}
-		_ = root.Remove(a.ID + a.Ext)
+		if err := root.Remove(a.ID + a.Ext); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("failed to remove attachment file", "file", a.ID+a.Ext, "err", err)
+		}
 	}
 }
 
+var attachmentTypes = []struct{ ext, mime string }{
+	{".webp", "image/webp"},
+	{".jpg", "image/jpeg"},
+	{".png", "image/png"},
+	{".gif", "image/gif"},
+	{".pdf", "application/pdf"},
+}
+
+func canonicalAttachmentExt(ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	if ext == ".jpeg" {
+		return ".jpg"
+	}
+	return ext
+}
+
 func CanonicalAttachmentMime(ext string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".webp":
-		return "image/webp", true
-	case ".jpg", ".jpeg":
-		return "image/jpeg", true
-	case ".png":
-		return "image/png", true
-	case ".gif":
-		return "image/gif", true
-	case ".pdf":
-		return "application/pdf", true
+	ext = canonicalAttachmentExt(ext)
+	for _, t := range attachmentTypes {
+		if t.ext == ext {
+			return t.mime, true
+		}
 	}
 	return "", false
 }
 
 func allowedAttachmentExt(mimeType, filename string) (string, string, bool) {
-	switch strings.ToLower(strings.TrimSpace(mimeType)) {
-	case "image/webp":
-		return ".webp", "image/webp", true
-	case "image/jpeg", "image/jpg":
-		return ".jpg", "image/jpeg", true
-	case "image/png":
-		return ".png", "image/png", true
-	case "image/gif":
-		return ".gif", "image/gif", true
-	case "application/pdf":
-		return ".pdf", "application/pdf", true
+	m := strings.ToLower(strings.TrimSpace(mimeType))
+	if m == "image/jpg" {
+		m = "image/jpeg"
 	}
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".webp":
-		return ".webp", "image/webp", true
-	case ".jpg", ".jpeg":
-		return ".jpg", "image/jpeg", true
-	case ".png":
-		return ".png", "image/png", true
-	case ".gif":
-		return ".gif", "image/gif", true
-	case ".pdf":
-		return ".pdf", "application/pdf", true
+	for _, t := range attachmentTypes {
+		if t.mime == m {
+			return t.ext, t.mime, true
+		}
 	}
-	return "", "", false
+	ext := canonicalAttachmentExt(filepath.Ext(filename))
+	mime, ok := CanonicalAttachmentMime(ext)
+	return ext, mime, ok
 }
 
 func contentMatchesAttachmentExt(sample []byte, ext string) bool {

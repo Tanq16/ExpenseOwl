@@ -200,26 +200,192 @@ async function compressImageIfNeeded(file) {
     return new File([blob], `${base}${ext}`, { type: blob.type });
 }
 
-function openImageViewer(src, title) {
-    const viewer = document.createElement('section');
-    viewer.className = 'fixed inset-0 z-60 flex items-center justify-center bg-base [animation:fade-in_.15s_ease-out]';
-    viewer.innerHTML = `
-        <img src="${ui.esc(src)}" alt="${ui.esc(title)}" class="max-h-full max-w-full object-contain">
-        <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 p-3 *:pointer-events-auto">
-            <span class="flex h-10 min-w-0 items-center rounded-full bg-surface0 px-4 max-sm:hidden"><span data-tip="${ui.esc(title)}" data-tip-truncate class="truncate text-sm text-text">${ui.esc(title)}</span></span>
-            <span class="ml-auto"></span>
-            ${ui.iconButton('x', { tip: 'Close', variant: 'secondary', attrs: 'data-viewer-close' })}
-        </div>`;
-    ui.layer().appendChild(viewer);
-    ui.icons(viewer);
-    const close = () => {
-        viewer.remove();
-        document.removeEventListener('keydown', onKey, true);
+const viewerBar = (title, tools = '', close = 'viewer-close') => `<div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 p-3 *:pointer-events-auto">
+    <span class="flex h-10 min-w-0 items-center rounded-full bg-surface0 px-4 max-sm:hidden"><span data-tip="${ui.esc(title)}" data-tip-truncate class="truncate text-sm text-text">${ui.esc(title)}</span></span>
+    ${tools ? `<span class="ml-auto flex h-10 shrink-0 items-center gap-0.5 rounded-full bg-surface0 p-1">${tools}</span>` : '<span class="ml-auto"></span>'}
+    ${ui.iconButton('x', { tip: 'Close', variant: 'secondary', action: close })}
+</div>`;
+
+const divider = '<span class="mx-1 h-5 w-px bg-surface1"></span>';
+
+const imageViewer = (src, title) => `<section class="fixed inset-0 z-50 flex items-center justify-center bg-base">
+    <img src="${ui.esc(src)}" alt="${ui.esc(title)}" class="max-h-full max-w-full object-contain">
+    ${viewerBar(title)}
+</section>`;
+
+const openViewer = (html, onClose) => {
+    ui.layer().insertAdjacentHTML('beforeend', html);
+    const el = ui.layer().lastElementChild;
+    const entry = {
+        el,
+        dismissible: true,
+        close() {
+            if (!el.isConnected) return;
+            el.remove();
+            ui.modal.stack.splice(ui.modal.stack.indexOf(entry), 1);
+            onClose?.();
+        },
     };
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-    document.addEventListener('keydown', onKey, true);
-    viewer.querySelector('[data-viewer-close]').addEventListener('click', close);
-    viewer.addEventListener('click', (e) => { if (e.target === viewer) close(); });
+    ui.modal.stack.push(entry);
+    ui.icons(el);
+    return entry;
+};
+
+ui.on('viewer-close', () => ui.modal.stack.at(-1)?.close());
+
+const PDFJS = '/static/js/pdfjs';
+
+const readerTools = () => {
+    const tool = (icon, tip, action) => ui.iconButton(icon, { tip, size: 'sm', variant: 'inset', action });
+    return `<input name="reader-page" data-reader-page inputmode="numeric" autocomplete="off" aria-label="Page number" class="h-8 w-12 rounded-full bg-surface1 text-center text-sm text-text tabular-nums outline-none transition-shadow focus:ring-2 focus:ring-mauve/40 pointer-coarse:text-[16px]">
+        <span data-reader-count class="px-1.5 text-xs whitespace-nowrap tabular-nums text-overlay1">/ 0</span>${divider}
+        <span class="flex items-center gap-0.5">${tool('zoom-out', 'Zoom out', 'reader-zoom-out')}${tool('move-horizontal', 'Fit to width', 'reader-fit')}${tool('zoom-in', 'Zoom in', 'reader-zoom-in')}</span>${divider}
+        ${tool('external-link', "Open in the browser's viewer", 'reader-open')}`;
+};
+
+const readerFull = (title) => `<section class="fixed inset-0 z-50 bg-base">
+    <div data-reader-container data-scroll tabindex="-1" class="absolute inset-0 overflow-auto overscroll-contain outline-none"><div class="pdfViewer pt-16 pb-3"></div></div>
+    <div data-reader-loading class="pointer-events-none absolute inset-0 grid place-items-center text-overlay1">${ui.spinner('size-6')}</div>
+    ${viewerBar(title, readerTools(), 'reader-close')}
+</section>`;
+
+const reader = {
+    modules: null,
+    view: null,
+    task: null,
+    seq: 0,
+    pinch: 1,
+    abort: null,
+    observer: null,
+    src: '',
+
+    load() {
+        reader.modules ||= (async () => {
+            const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${PDFJS}/web/pdf_viewer.css` });
+            document.head.append(link);
+            const lib = await import(`${PDFJS}/build/pdf.min.mjs`);
+            lib.GlobalWorkerOptions.workerSrc = `${PDFJS}/build/pdf.worker.min.mjs`;
+            const viewer = await import(`${PDFJS}/web/pdf_viewer.mjs`);
+            return { lib, viewer };
+        })().catch((err) => {
+            reader.modules = null;
+            throw err;
+        });
+        return reader.modules;
+    },
+
+    async open(root, src, title) {
+        reader.close();
+        const seq = reader.seq;
+        reader.src = src;
+        const container = root.querySelector('[data-reader-container]');
+        const loading = root.querySelector('[data-reader-loading]');
+        const page = root.querySelector('[data-reader-page]');
+        reader.abort = new AbortController();
+        const { signal } = reader.abort;
+        loading.hidden = false;
+        try {
+            const { lib, viewer } = await reader.load();
+            if (seq !== reader.seq) return;
+            const eventBus = new viewer.EventBus();
+            const linkService = new viewer.PDFLinkService({ eventBus, externalLinkTarget: viewer.LinkTarget.BLANK, externalLinkRel: 'noopener noreferrer' });
+            const pdfViewer = new viewer.PDFViewer({ container, viewer: container.firstElementChild, eventBus, linkService, removePageBorders: true, annotationEditorMode: lib.AnnotationEditorType.DISABLE });
+            linkService.setViewer(pdfViewer);
+            eventBus.on('pagesinit', () => {
+                pdfViewer.currentScaleValue = ui.media.mobile() ? 'page-width' : 'auto';
+                container.scrollTop = 0;
+                loading.hidden = true;
+            });
+            eventBus.on('pagechanging', ({ pageNumber }) => { if (document.activeElement !== page) page.value = String(pageNumber); });
+            eventBus.on('scalechanging', ({ presetValue }) => reader.renderFit(root, presetValue));
+            new lib.TouchManager({
+                container,
+                isPinchingDisabled: () => !pdfViewer.pdfDocument,
+                onPinching: (origin, prev, dist) => {
+                    reader.pinch *= dist / prev;
+                    const scale = pdfViewer.currentScale;
+                    if (Math.round(scale * reader.pinch * 100) === Math.round(scale * 100)) return;
+                    pdfViewer.updateScale({ scaleFactor: reader.pinch, origin, drawingDelay: 400 });
+                    reader.pinch = 1;
+                },
+                onPinchEnd: () => { reader.pinch = 1; },
+                signal,
+            });
+            reader.observer = new ResizeObserver(() => {
+                const v = reader.view;
+                if (v === pdfViewer && v.pdfDocument && ['auto', 'page-width', 'page-fit'].includes(v.currentScaleValue)) {
+                    // PDF.js does not refit on resize; assigning the same preset recomputes it for the new width.
+                    v.currentScaleValue = v.currentScaleValue;
+                }
+            });
+            reader.observer.observe(container);
+            reader.view = pdfViewer;
+            reader.task = lib.getDocument({ url: src, wasmUrl: `${PDFJS}/wasm/` });
+            const doc = await reader.task.promise;
+            if (seq !== reader.seq) return;
+            pdfViewer.setDocument(doc);
+            linkService.setDocument(doc);
+            root.querySelector('[data-reader-count]').textContent = `/ ${doc.numPages}`;
+            page.value = '1';
+        } catch (err) {
+            if (seq !== reader.seq) return;
+            loading.hidden = true;
+            ui.toast(`Failed to open "${title}": ${err.message}`, { tone: 'red', icon: 'circle-alert' });
+        }
+
+        page.addEventListener('focus', () => page.select(), { signal });
+        page.addEventListener('keydown', (e) => { if (e.key === 'Enter') page.blur(); }, { signal });
+        page.addEventListener('change', () => {
+            const v = reader.view;
+            if (!v?.pdfDocument) return;
+            const n = Math.round(Number(page.value));
+            if (n >= 1 && n <= v.pagesCount) v.currentPageNumber = n;
+            page.value = String(v.currentPageNumber);
+        }, { signal });
+    },
+
+    renderFit(root, preset) {
+        const b = root.querySelector('[data-action="reader-fit"]');
+        const width = preset === 'page-width';
+        b.innerHTML = `<i data-lucide="${width ? 'move-vertical' : 'move-horizontal'}" class="size-4"></i>`;
+        b.dataset.tip = width ? 'Fit page' : 'Fit to width';
+        b.setAttribute('aria-label', b.dataset.tip);
+        ui.icons(b);
+    },
+
+    close() {
+        reader.seq++;
+        reader.abort?.abort();
+        reader.abort = null;
+        reader.observer?.disconnect();
+        reader.observer = null;
+        reader.view?.setDocument(null);
+        reader.view = null;
+        reader.task?.destroy();
+        reader.task = null;
+    },
+};
+
+ui.on('reader-zoom-in', () => reader.view?.increaseScale());
+ui.on('reader-zoom-out', () => reader.view?.decreaseScale());
+ui.on('reader-fit', () => {
+    if (reader.view) reader.view.currentScaleValue = reader.view.currentScaleValue === 'page-width' ? 'page-fit' : 'page-width';
+});
+ui.on('reader-open', () => window.open(reader.src, '_blank', 'noopener'));
+ui.on('reader-close', () => ui.modal.stack.at(-1)?.close());
+
+function openAttachment(id, mime, name) {
+    const src = spaceUrl(`/attachments/${id}`);
+    if (mime === 'application/pdf') {
+        const entry = openViewer(readerFull(name), () => reader.close());
+        reader.open(entry.el, src, name);
+    } else {
+        openViewer(imageViewer(src, name));
+    }
+}
+
+function rowCheck(checked, label, attrs) {
+    return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}"><span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</span></button>`;
 }
 
 function cycleBar(cycle) {
@@ -279,7 +445,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             ...existingAttachments.map((a) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
                     <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
-                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} text-left text-text hover:text-mauve">${ui.esc(a.filename)}</button>
+                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} text-left text-text hover:text-blue">${ui.esc(a.filename)}</button>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-att-del="${ui.esc(a.id)}"` })}
                 </li>`),
@@ -291,7 +457,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-pending-del="${idx}"` })}
                 </li>`),
         ];
-        return items.length ? `<ul class="flex flex-col gap-1.5">${items.join('')}</ul>` : '';
+        return items.join('');
     };
 
     const renderTagsChips = () => currentTags.map((t) => ui.chip(t, { mono: true, remove: 'tx-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('');
@@ -315,14 +481,14 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'tx-name', value: savedTx?.name || '', placeholder: 'Coffee, Rent, Salary...', attrs: 'autofocus' }))}</div>
             ${ui.field('Amount', ui.input({ name: 'tx-amount', value: savedTx ? String(savedTx.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
             ${ui.field('Currency', ui.select({ name: 'tx-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
-            <div data-cat-wrap>${ui.field('Category', categoryFieldHtml())}</div>
+            ${ui.field('Category', categoryFieldHtml())}
             ${ui.field('Date', ui.datePicker({ name: 'tx-date', value: currentDate }))}
             <div class="sm:col-span-2">${ui.field('Tags', `<div data-tx-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${renderTagsChips()}<input name="tx-tag-input" data-tx-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
             <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'tx-notes', value: savedTx?.notes || '', placeholder: 'Optional notes or receipt details', rows: 3 }))}</div>
             <div class="sm:col-span-2 flex flex-col gap-2">
                 <span class="${ui.cls.label} px-1">Attachments</span>
                 ${ui.dropZone({ name: 'tx-files', title: 'Drop receipts or PDFs', hint: 'Images compressed automatically, files up to 10 MB', accept: 'image/*,.pdf', multiple: true })}
-                <div data-att-list>${renderAttachmentsList()}</div>
+                <ul data-att-list class="flex flex-col gap-1.5 empty:hidden">${renderAttachmentsList()}</ul>
             </div>
             ${isEdit && savedTx.recurringId ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'tx-scope', value: 'single', options: [
                 { value: 'single', label: 'Only this transaction', hint: 'Leaves other occurrences and the recurring rule unchanged' },
@@ -371,9 +537,10 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             currentType = value;
             const cats = catList(currentType);
             if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
-            const wrap = m.el.querySelector('[data-cat-wrap]');
-            wrap.innerHTML = ui.field('Category', categoryFieldHtml());
-            ui.icons(wrap);
+            const sel = m.el.querySelector('[data-ui="select"][data-name="tx-category"]');
+            const field = sel.parentElement;
+            sel.outerHTML = categoryFieldHtml();
+            ui.icons(field);
         } else if (name === 'tx-currency') {
             currentCurrency = value;
         } else if (name === 'tx-category') {
@@ -419,12 +586,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         }
         const openBtn = e.target.closest('[data-att-open]');
         if (openBtn) {
-            const url = spaceUrl(`/attachments/${openBtn.dataset.attOpen}`);
-            if (openBtn.dataset.attMime === 'application/pdf') {
-                window.open(url, '_blank', 'noopener');
-            } else {
-                openImageViewer(url, openBtn.dataset.attName);
-            }
+            openAttachment(openBtn.dataset.attOpen, openBtn.dataset.attMime, openBtn.dataset.attName);
             return;
         }
         const delBtn = e.target.closest('[data-att-del]');
@@ -561,9 +723,7 @@ function openTransactionDetail(tx) {
     m.el.addEventListener('click', async (e) => {
         const openBtn = e.target.closest('[data-det-open]');
         if (openBtn) {
-            const url = spaceUrl(`/attachments/${openBtn.dataset.detOpen}`);
-            if (openBtn.dataset.detMime === 'application/pdf') window.open(url, '_blank', 'noopener');
-            else openImageViewer(url, openBtn.dataset.detName);
+            openAttachment(openBtn.dataset.detOpen, openBtn.dataset.detMime, openBtn.dataset.detName);
             return;
         }
         if (e.target.closest('[data-det-edit]')) {
@@ -592,6 +752,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
     let currentStart = isResume ? todayYMD() : (rule ? rule.startDate : todayYMD());
     let currentEnd = rule?.endDate || '';
     let currentTags = rule ? [...(rule.tags || [])] : [];
+    let editScope = 'future';
     const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
     const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
     let currentCategory = rule ? rule.category : (catList(currentType)[0] || defaultCat(currentType));
@@ -612,7 +773,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'rec-name', value: rule?.name || '', placeholder: 'Rent, Netflix, Paycheck...', attrs: 'autofocus' }))}</div>
             ${ui.field('Amount', ui.input({ name: 'rec-amount', value: rule ? String(rule.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
             ${ui.field('Currency', ui.select({ name: 'rec-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
-            <div data-rec-cat>${ui.field('Category', catField())}</div>
+            ${ui.field('Category', catField())}
             ${ui.field('Interval', ui.select({ name: 'rec-interval', value: currentInterval, options: [
                 { value: 'daily', label: 'Daily' },
                 { value: 'custom_days', label: 'Every N days' },
@@ -626,6 +787,10 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             ${ui.field('End date (optional)', ui.datePicker({ name: 'rec-end', value: currentEnd, placeholder: 'Indefinite' }))}
             <div class="sm:col-span-2">${ui.field('Tags', `<div data-rec-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${currentTags.map((t) => ui.chip(t, { mono: true, remove: 'rec-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('')}<input name="rec-tag-input" data-rec-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
             <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'rec-notes', value: rule?.notes || '', placeholder: 'Optional notes', rows: 2 }))}</div>
+            ${isEdit ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'rec-scope', value: editScope, options: [
+                { value: 'future', label: 'Future transactions only', hint: 'Past transactions keep their values and dates' },
+                { value: 'all', label: 'All transactions', hint: 'Updates every past transaction too. A new schedule moves them onto its dates in order and removes any it no longer reaches' },
+            ] }), { group: true })}</div>` : ''}
         </form>`,
         footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button(isResume ? 'Resume' : isEdit ? 'Save' : 'Create', { icon: isResume ? 'play' : 'check', variant: 'primary', type: 'submit', attrs: 'form="rec-form"' })}`,
     });
@@ -653,9 +818,10 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             currentType = value;
             const cats = catList(currentType);
             if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
-            const wrap = m.el.querySelector('[data-rec-cat]');
-            wrap.innerHTML = ui.field('Category', catField());
-            ui.icons(wrap);
+            const sel = m.el.querySelector('[data-ui="select"][data-name="rec-category"]');
+            const field = sel.parentElement;
+            sel.outerHTML = catField();
+            ui.icons(field);
         } else if (name === 'rec-currency') currentCurrency = value;
         else if (name === 'rec-category') currentCategory = value;
         else if (name === 'rec-interval') {
@@ -663,6 +829,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             m.el.querySelector('[data-rec-days]').classList.toggle('hidden', value !== 'custom_days');
         } else if (name === 'rec-start') currentStart = value || todayYMD();
         else if (name === 'rec-end') currentEnd = value;
+        else if (name === 'rec-scope') editScope = value;
     });
     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
     m.el.addEventListener('input', (e) => { if (e.target.getAttribute('aria-invalid') === 'true') ui.invalid(e.target); });
@@ -699,7 +866,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
                 await api.post(spaceUrl(`/recurring/${rule.id}/resume${q}`), payload);
                 ui.toast('Recurring rule resumed', { tone: 'green', icon: 'play' });
             } else if (isEdit) {
-                await api.put(spaceUrl(`/recurring/${rule.id}${q}`), payload);
+                await api.put(spaceUrl(`/recurring/${rule.id}${q}&scope=${editScope}`), payload);
                 ui.toast('Recurring rule saved', { tone: 'green', icon: 'circle-check' });
             } else {
                 await api.post(spaceUrl(`/recurring${q}`), payload);
@@ -741,13 +908,13 @@ function openImportModal() {
 
     const parseFlexDate = (raw) => {
         const s = String(raw || '').trim();
-        if (!s) return new Date().toISOString();
+        if (!s) return null;
         const dmy = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
         if (dmy) return buildTxTimestamp(`${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`);
         const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (ymd) return buildTxTimestamp(s);
         const parsed = new Date(s);
-        return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+        return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
     };
 
     const buildMappedTransactions = () => {
@@ -779,7 +946,7 @@ function openImportModal() {
             const amount = parseAmount(rawAmt);
             const tagsRaw = iTags >= 0 ? String(row[iTags] || '') : '';
             return {
-                date: parseFlexDate(iDate >= 0 ? row[iDate] : ''),
+                date: iDate >= 0 ? parseFlexDate(row[iDate]) : new Date().toISOString(),
                 name: (iName >= 0 ? String(row[iName] || '').trim() : '') || 'Imported',
                 amount,
                 type: isIncome ? 'income' : 'expense',
@@ -788,8 +955,10 @@ function openImportModal() {
                 tags: tagsRaw ? tagsRaw.split(/[;,]/).map((t) => t.trim()).filter(Boolean) : [],
                 notes: iNotes >= 0 ? String(row[iNotes] || '').trim() : '',
             };
-        }).filter((t) => Number.isFinite(t.amount) && t.amount > 0);
+        });
     };
+
+    const validRows = () => (jsonTransactions || buildMappedTransactions().filter((t) => t.date && Number.isFinite(t.amount) && t.amount > 0));
 
     const m = ui.modal.open({
         title: 'Guided import',
@@ -817,7 +986,9 @@ function openImportModal() {
             return;
         }
         const colOpts = [{ value: '', label: 'None' }, ...parsedHeaders.map((h) => ({ value: h, label: h }))];
-        const preview = buildMappedTransactions().slice(0, 8);
+        const valid = validRows();
+        const badDates = buildMappedTransactions().filter((t) => !t.date).length;
+        const preview = valid.slice(0, 8);
         goBtn.disabled = preview.length === 0;
         const fields = [
             ['date', 'Date'],
@@ -838,7 +1009,8 @@ function openImportModal() {
                 ${fields.map(([k, label]) => ui.field(label, ui.select({ name: `imp-map-${k}`, value: mapping[k], options: colOpts }))).join('')}
             </div>
             <section class="flex flex-col gap-2">
-                <p class="${ui.cls.label} px-1">Preview (${buildMappedTransactions().length} valid rows)</p>
+                <p class="${ui.cls.label} px-1">Preview (${valid.length} valid rows)</p>
+                ${badDates ? ui.banner({ tone: 'peach', icon: 'calendar-x', title: `${badDates} row${badDates === 1 ? '' : 's'} skipped for an unreadable date`, body: 'Dates are read as YYYY-MM-DD, DD.MM.YYYY, or a format the browser parses, such as MM/DD/YYYY.' }) : ''}
                 <div class="max-h-56 overflow-auto rounded-2xl bg-base p-2" data-scroll="lane">
                     <table class="w-full border-separate border-spacing-0 text-xs">
                         <thead class="sticky top-0 bg-base text-left text-overlay1"><tr><th class="px-2 pb-2">Date</th><th class="px-2 pb-2">Name</th><th class="px-2 pb-2">Category</th><th class="px-2 pb-2 text-right">Amount</th></tr></thead>
@@ -892,7 +1064,7 @@ function openImportModal() {
     m.el.addEventListener('click', async (e) => {
         if (e.target.closest('[data-close]')) return m.close();
         if (e.target.closest('[data-imp-go]') && !goBtn.disabled) {
-            const transactions = buildMappedTransactions();
+            const transactions = validRows();
             if (!transactions.length) return;
             goBtn.disabled = true;
             try {
@@ -1014,7 +1186,7 @@ const pages = {
                         ${breakdownHtml}
                     </section>
                     <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5">
-                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-mauve hover:underline">View all</a></header>
+                        <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-blue hover:underline">View all</a></header>
                         ${recentHtml}
                     </section>
                 </div>`;
@@ -1209,7 +1381,7 @@ const pages = {
                 const allChecked = data.transactions.every((t) => tv.selected.has(t.id));
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
-                        <th class="${th} w-10"><button type="button" data-tx-check-all aria-label="Select all" class="grid size-5 place-items-center rounded-lg ${allChecked ? 'bg-mauve text-crust' : 'bg-surface1'}">${allChecked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</button></th>
+                        <th class="${th} w-10">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>
                         <th class="${th} w-full">Transaction</th>
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-md:hidden">Date</th>
@@ -1219,7 +1391,7 @@ const pages = {
                     <tbody>${data.transactions.map((tx) => {
                         const checked = tv.selected.has(tx.id);
                         return `<tr data-tx-row="${ui.esc(tx.id)}" class="group transition-colors hover:bg-surface0/50 data-[menu=open]:bg-surface0 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
-                            <td class="px-3 py-2.5"><button type="button" data-tx-check="${ui.esc(tx.id)}" aria-label="Select ${ui.esc(tx.name)}" class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</button></td>
+                            <td class="px-3 py-2.5">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
                             <td class="px-3 py-2.5">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
                                     <span class="flex items-center gap-1.5">
@@ -1373,7 +1545,7 @@ const pages = {
                         ${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}
                     </div>
                 </div>
-                <div data-rec-list></div>
+                <ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>
             </div>`;
         },
         async mount(el) {
@@ -1383,11 +1555,11 @@ const pages = {
                 const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
-                    host.innerHTML = `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }), fill: false })}</section>`;
+                    host.innerHTML = `<li class="${ui.cls.panel} p-6 sm:col-span-2 xl:col-span-3">${ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }), fill: false })}</li>`;
                     ui.icons(host);
                     return;
                 }
-                host.innerHTML = `<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">${filtered.map((r) => `<li><article class="flex h-full flex-col gap-4 rounded-3xl bg-mantle p-5">
+                host.innerHTML = `${filtered.map((r) => `<li><article class="flex h-full flex-col gap-4 rounded-3xl bg-mantle p-5">
                     <header class="flex items-start gap-3">
                         ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
                         <div class="min-w-0 flex-1">
@@ -1410,7 +1582,7 @@ const pages = {
                         ${ui.button('Edit', { icon: 'pencil', size: 'sm', variant: 'ghost', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}
                         <span class="ml-auto">${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</span>
                     </footer>
-                </article></li>`).join('')}</ul>`;
+                </article></li>`).join('')}`;
                 ui.icons(host);
 
                 host.onclick = async (e) => {
@@ -1668,7 +1840,6 @@ const pages = {
 
                     <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                         <h2 class="font-display text-[16px] font-medium text-text">Import</h2>
-                        <p class="text-sm text-overlay1">Import transactions from CSV or JSON exports with column mapping, presets for Actual Budget, Firefly III, YNAB, and Mint, and duplicate skipping.</p>
                         <div class="flex flex-wrap gap-2">
                             ${ui.button('Guided Import', { icon: 'file-up', variant: 'primary', action: 'open-import' })}
                         </div>
@@ -1676,7 +1847,6 @@ const pages = {
 
                     <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                         <h2 class="font-display text-[16px] font-medium text-text">Export & Backup</h2>
-                        <p class="text-sm text-overlay1">Export transactions or download a complete ZIP backup including settings, year-sharded ledgers, and receipt attachments.</p>
                         <div class="flex flex-wrap gap-2">
                             ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
                             ${ui.button('Export JSON', { icon: 'file-json', action: 'exp-json' })}
@@ -1759,7 +1929,23 @@ const pages = {
             ui.on('open-import', () => openImportModal());
             ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?tzOffset=${tzOffset()}`); });
             ui.on('exp-json', () => { location.href = spaceUrl('/export/json'); });
-            ui.on('exp-zip', () => { location.href = spaceUrl('/export/backup'); });
+            ui.on('exp-zip', async (b) => {
+                b.disabled = true;
+                ui.cursor.progress(true);
+                try {
+                    const res = await fetch(spaceUrl('/export/backup'));
+                    if (res.status === 401) return app.signedOut();
+                    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
+                    const url = URL.createObjectURL(await res.blob());
+                    Object.assign(document.createElement('a'), { href: url, download: 'expenseowl-backup.zip' }).click();
+                    URL.revokeObjectURL(url);
+                } catch (err) {
+                    ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                } finally {
+                    b.disabled = false;
+                    ui.cursor.progress(false);
+                }
+            });
 
             authUI.mountPasswordPanel(el);
             authUI.mountMFAPanel(el, () => app.refresh());

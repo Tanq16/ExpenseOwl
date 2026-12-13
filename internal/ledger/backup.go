@@ -16,11 +16,6 @@ import (
 	"uuid"
 )
 
-const (
-	maxRestoreBackupBytes = 100 << 20
-	maxRestoreEntries     = 2000
-)
-
 func (s *Store) ExportCSV(spaceID string, w io.Writer, q TransactionQuery) error {
 	res, err := s.ListTransactions(spaceID, q)
 	if err != nil {
@@ -93,58 +88,60 @@ func (s *spaceStore) exportBackupZIP(w io.Writer) error {
 	if s.deleted {
 		return ErrNotFound
 	}
+	type entry struct{ zipPath, diskPath string }
+	entries := []entry{{"config.json", s.configPath}}
+	for _, d := range []struct{ prefix, dir string }{{"transactions/", s.txDir}, {"attachments/", s.attachmentsDir}} {
+		list, err := os.ReadDir(d.dir)
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
+			if e.IsDir() || (d.prefix == "transactions/" && !strings.HasSuffix(e.Name(), ".json")) {
+				continue
+			}
+			entries = append(entries, entry{d.prefix + e.Name(), filepath.Join(d.dir, e.Name())})
+		}
+	}
+	if len(entries) > MaxBackupEntries {
+		return fmt.Errorf("%w: backup would hold %d files, over the %d a restore accepts", ErrInvalid, len(entries), MaxBackupEntries)
+	}
+	var total int64
+	for _, e := range entries {
+		info, err := os.Stat(e.diskPath)
+		if err != nil {
+			return err
+		}
+		if info.Size() > MaxAttachmentPDFBytes {
+			return fmt.Errorf("%w: %s is over the 10 MB per-file limit a restore accepts", ErrInvalid, e.zipPath)
+		}
+		total += info.Size()
+	}
+	if total > MaxBackupBytes {
+		return fmt.Errorf("%w: backup would be %d MB, over the %d MB a restore accepts", ErrInvalid, total>>20, MaxBackupBytes>>20)
+	}
+
 	zw := zip.NewWriter(w)
-
-	addFile := func(zipPath, diskPath string) error {
-		f, err := os.Open(diskPath)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		entry, err := zw.Create(zipPath)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(entry, f)
-		return err
-	}
-
-	if err := addFile("config.json", s.configPath); err != nil {
-		zw.Close()
-		return err
-	}
-
-	txEntries, err := os.ReadDir(s.txDir)
-	if err != nil {
-		zw.Close()
-		return err
-	}
-	for _, e := range txEntries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		if err := addFile("transactions/"+e.Name(), filepath.Join(s.txDir, e.Name())); err != nil {
+	for _, e := range entries {
+		if err := addZipFile(zw, e.zipPath, e.diskPath); err != nil {
 			zw.Close()
 			return err
 		}
 	}
-
-	attEntries, err := os.ReadDir(s.attachmentsDir)
-	if err != nil {
-		zw.Close()
-		return err
-	}
-	for _, e := range attEntries {
-		if e.IsDir() {
-			continue
-		}
-		if err := addFile("attachments/"+e.Name(), filepath.Join(s.attachmentsDir, e.Name())); err != nil {
-			zw.Close()
-			return err
-		}
-	}
-
 	return zw.Close()
+}
+
+func addZipFile(zw *zip.Writer, zipPath, diskPath string) error {
+	f, err := os.Open(diskPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	entry, err := zw.Create(zipPath)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(entry, f)
+	return err
 }
 
 func (s *Store) ImportTransactions(spaceID, userID string, req ImportRequest) (ImportResult, error) {
@@ -252,7 +249,7 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 			continue
 		}
 		entryCount++
-		if entryCount > maxRestoreEntries {
+		if entryCount > MaxBackupEntries {
 			return ImportResult{}, fmt.Errorf("%w: backup archive contains too many entries", ErrInvalid)
 		}
 		name := filepath.ToSlash(filepath.Clean(f.Name))
@@ -272,7 +269,7 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 			return ImportResult{}, fmt.Errorf("%w: archive entry %q exceeds 10 MB limit", ErrInvalid, name)
 		}
 		totalBytes += int64(len(data))
-		if totalBytes > maxRestoreBackupBytes {
+		if totalBytes > MaxBackupBytes {
 			return ImportResult{}, fmt.Errorf("%w: backup archive exceeds decompressed size limit", ErrInvalid)
 		}
 		if name == "config.json" {
@@ -293,10 +290,7 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 					if _, err := uuid.Parse(att.ID); err != nil {
 						return ImportResult{}, fmt.Errorf("%w: invalid attachment id in %s", ErrInvalid, rest)
 					}
-					ext := strings.ToLower(strings.TrimSpace(att.Ext))
-					if ext == ".jpeg" {
-						ext = ".jpg"
-					}
+					ext := canonicalAttachmentExt(att.Ext)
 					mime, ok := CanonicalAttachmentMime(ext)
 					if !ok {
 						return ImportResult{}, fmt.Errorf("%w: invalid attachment extension %q in %s", ErrInvalid, att.Ext, rest)

@@ -1,10 +1,6 @@
 const authUI = {
     loginNotice: '',
 
-    insecure() {
-        return location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    },
-
     userTone(name) {
         const tones = ['mauve', 'sapphire', 'teal', 'peach', 'pink', 'lavender', 'sky', 'flamingo', 'green', 'yellow'];
         let h = 0;
@@ -245,7 +241,7 @@ const authUI = {
                 <h2 class="font-display text-[16px] font-medium text-text">Agent tokens</h2>
                 ${ui.button('New token', { icon: 'plus', size: 'sm', variant: 'primary', attrs: 'data-tok-new' })}
             </header>
-            <div data-tok-list></div>
+            <ul data-tok-list class="flex flex-col gap-1"></ul>
         </section>`;
     },
 
@@ -255,11 +251,11 @@ const authUI = {
         const draw = async () => {
             const tokens = await api.get('/api/auth/tokens');
             if (!tokens.length) {
-                listHost.innerHTML = ui.empty({ icon: 'key-round', title: 'No agent tokens', hint: 'Create a bearer token for scripts or agents acting on your ledgers.', fill: false });
+                listHost.innerHTML = `<li>${ui.empty({ icon: 'key-round', title: 'No agent tokens', hint: 'Create a bearer token for scripts or agents acting on your ledgers.', fill: false })}</li>`;
                 ui.icons(listHost);
                 return;
             }
-            listHost.innerHTML = `<ul class="flex flex-col gap-1">${tokens.map((t) => {
+            listHost.innerHTML = tokens.map((t) => {
                 const exp = authUI.fmtExpiry(t.expires);
                 return `<li class="group flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-colors hover:bg-surface0/50">
                     <div class="min-w-0 flex-1">
@@ -272,7 +268,7 @@ const authUI = {
                     </div>
                     <span class="${ui.cls.reveal}">${ui.iconButton('trash-2', { tip: 'Revoke', size: 'sm', variant: 'danger', attrs: `data-tok-del="${ui.esc(t.id)}" data-tok-name="${ui.esc(t.name)}"` })}</span>
                 </li>`;
-            }).join('')}</ul>`;
+            }).join('');
             ui.icons(listHost);
         };
 
@@ -342,15 +338,13 @@ const authUI = {
         setup: {
             bare: true,
             render() {
-                const insecure = authUI.insecure();
                 return authUI.card('Create the admin account', `
-                    ${insecure ? ui.banner({ tone: 'peach', icon: 'triangle-alert', title: 'Sign-in needs HTTPS', body: 'Open ExpenseOwl over HTTPS or localhost so the browser keeps the session cookie.' }) : ''}
                     <form id="setup-form" novalidate class="flex flex-col gap-4">
                         ${ui.field('Setup token', ui.input({ name: 'setup-token', mono: true, placeholder: 'From the server log', attrs: 'autofocus' }))}
                         ${ui.field('Username', ui.input({ name: 'setup-user', autocomplete: 'username', placeholder: 'owner' }), { hint: 'The admin manages users and settings and has no data of its own.' })}
                         ${ui.field('Password', ui.input({ name: 'setup-pw', type: 'password', autocomplete: 'new-password' }), { hint: 'At least 12 characters' })}
                         ${ui.field('Confirm password', ui.input({ name: 'setup-pw2', type: 'password', autocomplete: 'new-password' }))}
-                        <div class="pt-1">${ui.button('Create admin', { variant: 'primary', type: 'submit', disabled: insecure, attrs: 'data-setup-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
+                        <div class="pt-1">${ui.button('Create admin', { variant: 'primary', type: 'submit', attrs: 'data-setup-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
                     </form>`);
             },
             mount(el) {
@@ -387,14 +381,12 @@ const authUI = {
         login: {
             bare: true,
             render() {
-                const insecure = authUI.insecure();
                 return authUI.card('', `
-                    ${insecure ? ui.banner({ tone: 'peach', icon: 'triangle-alert', title: 'Sign-in needs HTTPS', body: 'Open ExpenseOwl over HTTPS or localhost so the browser keeps the session cookie.' }) : ''}
                     <div data-locked-banner class="hidden"></div>
                     <form id="login-form" novalidate class="flex flex-col gap-4">
                         ${ui.field('Username', ui.input({ name: 'login-user', autocomplete: 'username', attrs: 'autofocus' }))}
                         ${ui.field('Password', ui.input({ name: 'login-pw', type: 'password', autocomplete: 'current-password' }))}
-                        <div class="pt-1">${ui.button('Sign in', { variant: 'primary', type: 'submit', disabled: insecure, attrs: 'data-login-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
+                        <div class="pt-1">${ui.button('Sign in', { variant: 'primary', type: 'submit', attrs: 'data-login-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
                     </form>`);
             },
             mount(el) {
@@ -412,7 +404,7 @@ const authUI = {
                     if (!lockedHost.classList.contains('hidden')) {
                         lockedHost.classList.add('hidden');
                         lockedHost.innerHTML = '';
-                        if (!authUI.insecure()) btn.disabled = false;
+                        btn.disabled = false;
                     }
                 });
                 form.addEventListener('submit', async (e) => {

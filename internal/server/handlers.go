@@ -21,7 +21,6 @@ const (
 	maxJSONBytes       = 2 << 20
 	maxImportJSONBytes = 25 << 20
 	maxUploadBytes     = 12 << 20
-	maxBackupBytes     = 50 << 20
 )
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
@@ -80,6 +79,23 @@ func queryTZOffset(r *http.Request) int {
 	return v
 }
 
+func parseTxQuery(r *http.Request) ledger.TransactionQuery {
+	q := r.URL.Query()
+	return ledger.TransactionQuery{
+		StartDate:   q.Get("start"),
+		EndDate:     q.Get("end"),
+		Currency:    q.Get("currency"),
+		Type:        q.Get("type"),
+		Category:    q.Get("category"),
+		Tag:         q.Get("tag"),
+		UserID:      q.Get("user"),
+		Search:      q.Get("q"),
+		SortBy:      q.Get("sortBy"),
+		SortDir:     q.Get("sortDir"),
+		TZOffsetMin: queryTZOffset(r),
+	}
+}
+
 func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request, a auth.Access) {
 	cfg, err := s.store.GetConfig(a.Space)
 	if err != nil {
@@ -126,21 +142,7 @@ func (s *Server) handleCycle(w http.ResponseWriter, r *http.Request, a auth.Acce
 }
 
 func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	q := r.URL.Query()
-	query := ledger.TransactionQuery{
-		StartDate:   q.Get("start"),
-		EndDate:     q.Get("end"),
-		Currency:    q.Get("currency"),
-		Type:        q.Get("type"),
-		Category:    q.Get("category"),
-		Tag:         q.Get("tag"),
-		UserID:      q.Get("user"),
-		Search:      q.Get("q"),
-		SortBy:      q.Get("sortBy"),
-		SortDir:     q.Get("sortDir"),
-		TZOffsetMin: queryTZOffset(r),
-	}
-	res, err := s.store.ListTransactions(a.Space, query)
+	res, err := s.store.ListTransactions(a.Space, parseTxQuery(r))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -273,7 +275,7 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request, a a
 	}
 	w.Header().Set("Content-Type", mime)
 	disp := "attachment"
-	if strings.HasPrefix(mime, "image/") {
+	if strings.HasPrefix(mime, "image/") || mime == "application/pdf" {
 		disp = "inline"
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename=%q`, disp, att.Filename))
@@ -326,7 +328,7 @@ func (s *Server) handleUpdateRecurring(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	rule.UserID = a.User.ID
-	updated, err := s.store.UpdateRecurringRule(a.Space, r.PathValue("id"), rule, queryToday(r))
+	updated, err := s.store.UpdateRecurringRule(a.Space, r.PathValue("id"), rule, r.URL.Query().Get("scope"), queryToday(r))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -385,20 +387,9 @@ func (s *Server) handleAnalysis(w http.ResponseWriter, r *http.Request, a auth.A
 }
 
 func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	q := r.URL.Query()
-	query := ledger.TransactionQuery{
-		StartDate:   q.Get("start"),
-		EndDate:     q.Get("end"),
-		Currency:    q.Get("currency"),
-		Type:        q.Get("type"),
-		Category:    q.Get("category"),
-		Tag:         q.Get("tag"),
-		UserID:      q.Get("user"),
-		Search:      q.Get("q"),
-		TZOffsetMin: queryTZOffset(r),
-	}
+	query := parseTxQuery(r)
 	if query.Currency == "" {
-		query.Currency = "ALL"
+		query.Currency = ledger.AllCurrencies
 	}
 	var buf bytes.Buffer
 	if err := s.store.ExportCSV(a.Space, &buf, query); err != nil {
@@ -440,6 +431,10 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request, a au
 		writeError(w, r, err)
 		return
 	}
+	if info.Size() > ledger.MaxBackupBytes {
+		writeError(w, r, fmt.Errorf("%w: backup archive would be %d MB, over the %d MB a restore accepts", ledger.ErrInvalid, info.Size()>>20, ledger.MaxBackupBytes>>20))
+		return
+	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		writeError(w, r, err)
 		return
@@ -466,8 +461,8 @@ func (s *Server) handleImportTransactions(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBackupBytes)
-	if err := r.ParseMultipartForm(maxBackupBytes); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, ledger.MaxBackupBytes)
+	if err := r.ParseMultipartForm(ledger.MaxBackupBytes); err != nil {
 		writeError(w, r, fmt.Errorf("%w: backup archive too large or invalid form", ledger.ErrInvalid))
 		return
 	}
@@ -477,7 +472,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a au
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxBackupBytes))
+	data, err := io.ReadAll(io.LimitReader(file, ledger.MaxBackupBytes))
 	if err != nil {
 		writeError(w, r, err)
 		return

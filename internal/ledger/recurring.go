@@ -2,7 +2,9 @@ package ledger
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -137,15 +139,15 @@ func (s *spaceStore) createRecurringRule(rule RecurringRule, todayYMD string) (R
 	return rule, nil
 }
 
-func (s *Store) UpdateRecurringRule(spaceID, id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+func (s *Store) UpdateRecurringRule(spaceID, id string, next RecurringRule, scope, todayYMD string) (RecurringRule, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return RecurringRule{}, err
 	}
-	return sp.updateRecurringRule(id, next, todayYMD)
+	return sp.updateRecurringRule(id, next, scope, todayYMD)
 }
 
-func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
+func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, scope, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
@@ -161,10 +163,11 @@ func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, todayYMD
 	}
 	next.ID = existing.ID
 	next.UserID = cmp.Or(existing.UserID, next.UserID)
-	if next.StartDate != existing.StartDate {
-		next.LastGeneratedDate = ""
-	} else {
-		next.LastGeneratedDate = existing.LastGeneratedDate
+	next.LastGeneratedDate = existing.LastGeneratedDate
+	if scope == EditScopeAll {
+		if err := s.rewriteRuleHistoryLocked(existing, &next, todayYMD); err != nil {
+			return RecurringRule{}, err
+		}
 	}
 	nextCfg := cloneConfig(s.cfg)
 	nextCfg.RecurringRules[idx] = next
@@ -263,40 +266,38 @@ func (s *spaceStore) deleteRecurringRule(id string, deleteHistory bool) error {
 	if idx < 0 {
 		return ErrNotFound
 	}
+	if deleteHistory {
+		years, err := s.listYearsLocked()
+		if err != nil {
+			return err
+		}
+		for _, y := range years {
+			txs, err := s.loadYearLocked(y)
+			if err != nil {
+				return err
+			}
+			kept := slices.DeleteFunc(slices.Clone(txs), func(tx Transaction) bool { return tx.RecurringID == id })
+			if len(kept) == len(txs) {
+				continue
+			}
+			if err := s.saveYearLocked(y, kept); err != nil {
+				return err
+			}
+			var removed []Attachment
+			for _, tx := range txs {
+				if tx.RecurringID == id {
+					removed = append(removed, tx.Attachments...)
+				}
+			}
+			s.removeAttachmentFilesLocked(removed)
+		}
+	}
 	nextCfg := cloneConfig(s.cfg)
 	nextCfg.RecurringRules = slices.Delete(nextCfg.RecurringRules, idx, idx+1)
 	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return err
 	}
 	s.cfg = nextCfg
-	if !deleteHistory {
-		return nil
-	}
-	years, err := s.listYearsLocked()
-	if err != nil {
-		return err
-	}
-	for _, y := range years {
-		txs, err := s.loadYearLocked(y)
-		if err != nil {
-			return err
-		}
-		var kept []Transaction
-		var removedAttachments []Attachment
-		for _, tx := range txs {
-			if tx.RecurringID == id {
-				removedAttachments = append(removedAttachments, tx.Attachments...)
-				continue
-			}
-			kept = append(kept, tx)
-		}
-		if len(kept) != len(txs) {
-			if err := s.saveYearLocked(y, kept); err != nil {
-				return err
-			}
-			s.removeAttachmentFilesLocked(removedAttachments)
-		}
-	}
 	return nil
 }
 
@@ -313,7 +314,7 @@ func (s *Store) MaterializeRecurring(spaceID, todayYMD string) error {
 	return sp.materializeLocked(todayYMD)
 }
 
-func (s *Store) MaterializeAll(todayYMD string) error {
+func (s *Store) MaterializeAll() error {
 	entries, err := os.ReadDir(s.spacesDir)
 	if err != nil {
 		return err
@@ -323,18 +324,18 @@ func (s *Store) MaterializeAll(todayYMD string) error {
 		if !e.IsDir() {
 			continue
 		}
-		if err := s.MaterializeRecurring(e.Name(), todayYMD); err != nil && err != ErrNotFound && firstErr == nil {
+		if err := s.MaterializeRecurring(e.Name(), ""); err != nil && !errors.Is(err, ErrNotFound) && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
 }
 
-func clampMaterializeToday(todayYMD string) time.Time {
+func clampMaterializeToday(todayYMD string, tzOffsetMin int) time.Time {
 	now := time.Now().UTC()
 	serverToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	if todayYMD == "" {
-		return serverToday
+		todayYMD = localYMD(now, tzOffsetMin)
 	}
 	parsed, err := parseYMD(todayYMD)
 	if err != nil {
@@ -377,8 +378,6 @@ func initialStep(start, lastGen time.Time, interval string, intervalDays int) in
 }
 
 func (s *spaceStore) materializeLocked(todayYMD string) error {
-	today := clampMaterializeToday(todayYMD)
-
 	yearCache := map[int][]Transaction{}
 	dirtyYears := map[int]bool{}
 	existingKeys := map[string]bool{}
@@ -430,6 +429,7 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		if err != nil {
 			continue
 		}
+		today := clampMaterializeToday(todayYMD, rule.TimezoneOffsetMin)
 		limit := today
 		var hasEnd bool
 		var end time.Time
@@ -484,17 +484,11 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 				tx := Transaction{
 					ID:          uuid.NewV7().String(),
 					UserID:      rule.UserID,
-					Type:        rule.Type,
-					Amount:      rule.Amount,
-					Currency:    rule.Currency,
-					Name:        rule.Name,
-					Category:    rule.Category,
-					Tags:        slices.Clone(rule.Tags),
-					Notes:       rule.Notes,
 					Date:        txDate,
 					Attachments: []Attachment{},
 					RecurringID: rule.ID,
 				}
+				copyEntryFields(&tx, rule.entry())
 				yearCache[y] = append(txs, tx)
 				dirtyYears[y] = true
 				existingKeys[key] = true
@@ -519,74 +513,96 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 	return nil
 }
 
-func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transaction, scope string) (Transaction, error) {
+func (r RecurringRule) entry() Transaction {
+	return Transaction{Name: r.Name, Type: r.Type, Amount: r.Amount, Currency: r.Currency, Category: r.Category, Tags: r.Tags, Notes: r.Notes}
+}
+
+func copyEntryFields(dst *Transaction, src Transaction) {
+	dst.Name = src.Name
+	dst.Type = src.Type
+	dst.Amount = src.Amount
+	dst.Currency = src.Currency
+	dst.Category = src.Category
+	dst.Tags = slices.Clone(src.Tags)
+	dst.Notes = src.Notes
+}
+
+func (s *spaceStore) loadYearsLocked() (map[int][]Transaction, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
-		return Transaction{}, err
+		return nil, err
 	}
-	byYear := map[int][]Transaction{}
-	dirtyYears := map[int]bool{}
+	byYear := make(map[int][]Transaction, len(years))
 	for _, y := range years {
 		txs, err := s.loadYearLocked(y)
 		if err != nil {
-			return Transaction{}, err
+			return nil, err
 		}
 		byYear[y] = txs
 	}
+	return byYear, nil
+}
 
-	applyFields := func(dst *Transaction, isTarget bool) {
-		dst.Name = updated.Name
-		dst.Type = updated.Type
-		dst.Amount = updated.Amount
-		dst.Currency = updated.Currency
-		dst.Category = updated.Category
-		dst.Tags = slices.Clone(updated.Tags)
-		dst.Notes = updated.Notes
-		if isTarget {
-			dst.Date = updated.Date
+func (s *spaceStore) saveShardsLocked(before map[int][]Transaction, final map[int][]Transaction, touched map[int]bool) error {
+	ids := func(txs []Transaction) map[string]bool {
+		m := make(map[string]bool, len(txs))
+		for _, tx := range txs {
+			m[tx.ID] = true
 		}
+		return m
 	}
-
-	var movedTarget *Transaction
+	years := slices.Sorted(maps.Keys(touched))
+	done := map[int]bool{}
 	for _, y := range years {
-		txs := byYear[y]
-		for i := 0; i < len(txs); i++ {
-			tx := &txs[i]
-			if tx.RecurringID != existing.RecurringID {
-				continue
-			}
-			if scope == EditScopeFuture && tx.Date.Before(existing.Date) {
-				continue
-			}
-			isTarget := tx.ID == existing.ID
-			applyFields(tx, isTarget)
-			dirtyYears[y] = true
-			if isTarget && tx.Date.Year() != y {
-				cp := *tx
-				movedTarget = &cp
-				txs = slices.Delete(txs, i, i+1)
-				byYear[y] = txs
-				i--
+		had := ids(before[y])
+		if !slices.ContainsFunc(final[y], func(tx Transaction) bool { return !had[tx.ID] }) {
+			continue
+		}
+		keep := ids(final[y])
+		staged := slices.Clone(final[y])
+		for _, tx := range before[y] {
+			if !keep[tx.ID] {
+				staged = append(staged, tx)
 			}
 		}
-	}
-	if movedTarget != nil {
-		ny := movedTarget.Date.Year()
-		if _, ok := byYear[ny]; !ok {
-			txs, err := s.loadYearLocked(ny)
-			if err != nil {
-				return Transaction{}, err
-			}
-			byYear[ny] = txs
+		if err := s.saveYearLocked(y, staged); err != nil {
+			return err
 		}
-		byYear[ny] = append(byYear[ny], *movedTarget)
-		dirtyYears[ny] = true
+		done[y] = len(staged) == len(final[y])
 	}
+	for _, y := range years {
+		if done[y] {
+			continue
+		}
+		if err := s.saveYearLocked(y, slices.Clone(final[y])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	for y := range dirtyYears {
-		if err := s.saveYearLocked(y, byYear[y]); err != nil {
-			return Transaction{}, err
+func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transaction, scope string) (Transaction, error) {
+	before, err := s.loadYearsLocked()
+	if err != nil {
+		return Transaction{}, err
+	}
+	final := map[int][]Transaction{}
+	touched := map[int]bool{}
+	for y, txs := range before {
+		for _, tx := range txs {
+			if tx.RecurringID == existing.RecurringID && (scope != EditScopeFuture || !tx.Date.Before(existing.Date)) {
+				copyEntryFields(&tx, updated)
+				if tx.ID == existing.ID {
+					tx.Date = updated.Date
+				}
+				touched[y] = true
+				touched[tx.Date.Year()] = true
+			}
+			final[tx.Date.Year()] = append(final[tx.Date.Year()], tx)
 		}
+	}
+	if err := s.saveShardsLocked(before, final, touched); err != nil {
+		return Transaction{}, err
 	}
 
 	ruleIdx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == existing.RecurringID })
@@ -606,4 +622,73 @@ func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transac
 		s.cfg = nextCfg
 	}
 	return updated, nil
+}
+
+func (s *spaceStore) rewriteRuleHistoryLocked(existing RecurringRule, next *RecurringRule, todayYMD string) error {
+	before, err := s.loadYearsLocked()
+	if err != nil {
+		return err
+	}
+	final := map[int][]Transaction{}
+	touched := map[int]bool{}
+	var linked []Transaction
+	for y, txs := range before {
+		for _, tx := range txs {
+			if tx.RecurringID == existing.ID {
+				linked = append(linked, tx)
+				touched[y] = true
+				continue
+			}
+			final[y] = append(final[y], tx)
+		}
+	}
+	slices.SortFunc(linked, func(a, b Transaction) int {
+		if c := a.Date.Compare(b.Date); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+
+	reschedule := existing.StartDate != next.StartDate || existing.Interval != next.Interval || existing.IntervalDays != next.IntervalDays || existing.EndDate != next.EndDate
+	var dates []time.Time
+	if reschedule {
+		start, err := parseYMD(next.StartDate)
+		if err != nil {
+			return fmt.Errorf("%w: invalid startDate", ErrInvalid)
+		}
+		limit := clampMaterializeToday(todayYMD, next.TimezoneOffsetMin)
+		if end, err := parseYMD(next.EndDate); err == nil && end.Before(limit) {
+			limit = end
+		}
+		for step := 0; len(dates) < len(linked); step++ {
+			occ := occurrenceAt(start, next.Interval, next.IntervalDays, step)
+			if occ.After(limit) {
+				break
+			}
+			dates = append(dates, occ)
+		}
+		next.LastGeneratedDate = ""
+		if len(dates) > 0 {
+			next.LastGeneratedDate = formatYMD(dates[len(dates)-1])
+		}
+	}
+
+	var removed []Attachment
+	for i, tx := range linked {
+		if reschedule {
+			if i >= len(dates) {
+				removed = append(removed, tx.Attachments...)
+				continue
+			}
+			tx.Date = localNoonUTC(dates[i], next.TimezoneOffsetMin)
+		}
+		copyEntryFields(&tx, next.entry())
+		final[tx.Date.Year()] = append(final[tx.Date.Year()], tx)
+		touched[tx.Date.Year()] = true
+	}
+	if err := s.saveShardsLocked(before, final, touched); err != nil {
+		return err
+	}
+	s.removeAttachmentFilesLocked(removed)
+	return nil
 }

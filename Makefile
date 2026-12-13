@@ -1,4 +1,4 @@
-.PHONY: help assets verify-assets font clean build build-for build-all docker-build docker-push version
+.PHONY: help assets verify-assets font pdfjs clean build build-for build-all docker-build docker-push version
 
 APP_NAME    := expenseowl
 DOCKER_USER := tanq16
@@ -11,11 +11,13 @@ GOARCH  ?= $(shell go env GOARCH)
 TAILWIND_VERSION := 4.3.5
 LUCIDE_VERSION   := 1.77.0
 CHARTJS_VERSION  := 4.6.1
+PDFJS_VERSION    := 6.5.438
 
 STATIC_DIR := internal/server/static
 JS_DIR     := $(STATIC_DIR)/js
 CSS_DIR    := $(STATIC_DIR)/css
 FONTS_DIR  := $(STATIC_DIR)/fonts
+PDFJS_DIR  := $(JS_DIR)/pdfjs
 STAMP      := $(STATIC_DIR)/.assets-stamp
 
 # Google Fonts serves woff2 only to a browser User-Agent and ttf to any other.
@@ -39,6 +41,7 @@ $(STAMP): $(MAKEFILE_LIST)
 	@curl -sfL "https://cdn.jsdelivr.net/npm/@tailwindcss/browser@$(TAILWIND_VERSION)" -o "$(JS_DIR)/tailwind.js"
 	@curl -sfL "https://cdn.jsdelivr.net/npm/lucide@$(LUCIDE_VERSION)/dist/umd/lucide.min.js" -o "$(JS_DIR)/lucide.min.js"
 	@curl -sfL "https://cdn.jsdelivr.net/npm/chart.js@$(CHARTJS_VERSION)/dist/chart.umd.js" -o "$(JS_DIR)/chart.umd.js"
+	@$(MAKE) --no-print-directory pdfjs
 	@$(MAKE) --no-print-directory font FAMILY="Inter" SLUG=inter WEIGHTS="400;500;600;700"
 	@$(MAKE) --no-print-directory font FAMILY="Google+Sans" SLUG=google-sans WEIGHTS="400;500;700"
 	@$(MAKE) --no-print-directory font FAMILY="JetBrains+Mono" SLUG=jetbrains-mono WEIGHTS="400;700"
@@ -61,10 +64,17 @@ font:
 	  | xargs -P 8 -n 2 sh -c 'curl -sfL "$$1" -o "$(FONTS_DIR)/$$2"' _
 	@rm -f "$(CSS_DIR)/$(SLUG).raw"
 
+pdfjs:
+	@mkdir -p $(PDFJS_DIR)/build $(PDFJS_DIR)/web/images $(PDFJS_DIR)/wasm
+	@set -e; for f in build/pdf.min.mjs build/pdf.worker.min.mjs web/pdf_viewer.mjs web/pdf_viewer.css web/images/loading-icon.gif wasm/openjpeg.wasm wasm/jbig2.wasm wasm/qcms_bg.wasm; do \
+	  curl -sfL "https://cdn.jsdelivr.net/npm/pdfjs-dist@$(PDFJS_VERSION)/$$f" -o "$(PDFJS_DIR)/$$f"; \
+	done
+
 verify-assets: ## Fail early if the embedded tree is missing an asset
 	@test -s $(JS_DIR)/tailwind.js || (echo "tailwind.js missing, run 'make assets'" && exit 1)
 	@test -s $(JS_DIR)/lucide.min.js || (echo "lucide.min.js missing, run 'make assets'" && exit 1)
 	@test -s $(JS_DIR)/chart.umd.js || (echo "chart.umd.js missing, run 'make assets'" && exit 1)
+	@test -s $(PDFJS_DIR)/build/pdf.min.mjs || (echo "pdf.min.mjs missing, run 'make assets'" && exit 1)
 	@test -s $(CSS_DIR)/inter.css || (echo "inter.css missing, run 'make assets'" && exit 1)
 	@test -s $(CSS_DIR)/google-sans.css || (echo "google-sans.css missing, run 'make assets'" && exit 1)
 	@test -s $(CSS_DIR)/jetbrains-mono.css || (echo "jetbrains-mono.css missing, run 'make assets'" && exit 1)

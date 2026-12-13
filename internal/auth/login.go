@@ -473,25 +473,18 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 		replyError(w, http.StatusUnauthorized, "Sign in again")
 		return
 	}
-	prevHash, prevMust, prevFailed := u.PasswordHash, u.MustChangePassword, u.FailedAttempts
+	prevHash, prevMust := u.PasswordHash, u.MustChangePassword
 	u.PasswordHash = pwHash
 	u.MustChangePassword = false
-	u.FailedAttempts = 0
 	if err := a.saveFileLocked("users.json"); err != nil {
 		u.PasswordHash = prevHash
 		u.MustChangePassword = prevMust
-		u.FailedAttempts = prevFailed
 		a.mu.Unlock()
 		a.failSave(w, "users.json", err)
 		return
 	}
 	if a.revokeUserSessionsLocked(u.ID, acc.Session) > 0 {
-		if err := a.saveFileLocked("sessions.json"); err != nil {
-			a.mu.Unlock()
-			a.failSave(w, "sessions.json", err)
-			return
-		}
-		a.dirty = false
+		a.saveLogged("sessions.json")
 	}
 	name := u.Username
 	a.mu.Unlock()

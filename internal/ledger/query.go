@@ -96,7 +96,7 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 	var matched []scoredTx
 
 	for _, tx := range all {
-		if activeCurrency != "ALL" && tx.Currency != activeCurrency {
+		if activeCurrency != AllCurrencies && tx.Currency != activeCurrency {
 			continue
 		}
 		if q.Type != "" && q.Type != "all" && tx.Type != q.Type {
@@ -464,6 +464,9 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 	}
 
 	monthCount := max(1, len(series))
+	if period == "last_month" {
+		monthCount = 1
+	}
 	var savingsRate float64
 	if totalIncome > 0 {
 		savingsRate = round2(((totalIncome - totalExpense) / totalIncome) * 100)

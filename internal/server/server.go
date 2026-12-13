@@ -154,7 +154,7 @@ func (s *Server) Run() error {
 
 func (s *Server) materializeLoop() {
 	run := func() {
-		if err := s.store.MaterializeAll(time.Now().UTC().Format("2006-01-02")); err != nil {
+		if err := s.store.MaterializeAll(); err != nil {
 			slog.Error("failed to materialize recurring rules", "err", err)
 		}
 	}

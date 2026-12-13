@@ -242,12 +242,7 @@ func (a *Auth) HandleAdminUserResetPassword(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if a.revokeUserSessionsLocked(u.ID, "") > 0 {
-		if err := a.saveFileLocked("sessions.json"); err != nil {
-			a.mu.Unlock()
-			a.failSave(w, "sessions.json", err)
-			return
-		}
-		a.dirty = false
+		a.saveLogged("sessions.json")
 	}
 	name := u.Username
 	a.mu.Unlock()

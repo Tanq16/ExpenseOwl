@@ -27,6 +27,10 @@ const (
 	EditScopeAll    = "all"
 
 	MaxAttachmentPDFBytes = 10 * 1024 * 1024
+	MaxBackupBytes        = 100 << 20
+	MaxBackupEntries      = 2000
+
+	AllCurrencies = "*"
 )
 
 var (

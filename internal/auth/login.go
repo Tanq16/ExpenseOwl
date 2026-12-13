@@ -63,6 +63,11 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 		replyError(w, http.StatusForbidden, "Setup is already complete")
 		return
 	}
+	if a.findUserByUsernameLocked(in.Username) != nil {
+		a.mu.Unlock()
+		replyError(w, http.StatusConflict, "That username already exists")
+		return
+	}
 	u := &User{
 		ID:           uuid.New().String(),
 		Username:     in.Username,
@@ -70,9 +75,18 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 		Admin:        a.cfg.Multi,
 	}
 	a.users[u.ID] = u
+	if err := a.saveFileLocked("users.json"); err != nil {
+		delete(a.users, u.ID)
+		a.mu.Unlock()
+		a.failSave(w, "users.json", err)
+		return
+	}
 	a.setupToken = ""
-	a.saveLogged("users.json")
-	a.startSessionLocked(w, u.ID)
+	if err := a.startSessionLocked(w, u.ID); err != nil {
+		a.mu.Unlock()
+		a.failSave(w, "sessions.json", err)
+		return
+	}
 	a.mu.Unlock()
 
 	a.event(r, "setup.completed", u.Username, "")
@@ -176,6 +190,8 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 		replyError(w, http.StatusForbidden, "This account is locked. Ask the admin to reset your password.")
 		return
 	}
+	prevHash := u.PasswordHash
+	prevFailed := u.FailedAttempts
 	usersDirty := false
 	if rehash != "" {
 		u.PasswordHash = rehash
@@ -190,9 +206,19 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 			usersDirty = true
 		}
 		if usersDirty {
-			a.saveLogged("users.json")
+			if err := a.saveFileLocked("users.json"); err != nil {
+				u.PasswordHash = prevHash
+				u.FailedAttempts = prevFailed
+				a.mu.Unlock()
+				a.failSave(w, "users.json", err)
+				return
+			}
 		}
-		a.startSessionLocked(w, u.ID)
+		if err := a.startSessionLocked(w, u.ID); err != nil {
+			a.mu.Unlock()
+			a.failSave(w, "sessions.json", err)
+			return
+		}
 		a.mu.Unlock()
 		a.event(r, "login.success", name, "")
 		reply(w, http.StatusOK, map[string]string{"next": "done"})
@@ -200,7 +226,12 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 	}
 
 	if usersDirty {
-		a.saveLogged("users.json")
+		if err := a.saveFileLocked("users.json"); err != nil {
+			u.PasswordHash = prevHash
+			a.mu.Unlock()
+			a.failSave(w, "users.json", err)
+			return
+		}
 	}
 	raw := randomSecret()
 	a.logins[digest(raw)] = &pendingLogin{
@@ -253,6 +284,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		replyError(w, http.StatusUnauthorized, "Sign in again")
 		return
 	}
+	prevStep := u.TOTPLastStep
 	if !a.acceptCode(u, in.Code, time.Now()) {
 		p.tries++
 		restart := p.tries >= codeTries
@@ -269,18 +301,34 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		return
 	}
 
-	p.code = false
 	if p.password {
-		a.saveLogged("users.json")
+		if err := a.saveFileLocked("users.json"); err != nil {
+			u.TOTPLastStep = prevStep
+			a.mu.Unlock()
+			a.failSave(w, "users.json", err)
+			return
+		}
+		p.code = false
 		a.mu.Unlock()
 		reply(w, http.StatusOK, map[string]string{"next": "password"})
 		return
 	}
 
-	delete(a.logins, hash)
+	prevFailed := u.FailedAttempts
 	u.FailedAttempts = 0
-	a.saveLogged("users.json")
-	a.startSessionLocked(w, u.ID)
+	if err := a.saveFileLocked("users.json"); err != nil {
+		u.TOTPLastStep = prevStep
+		u.FailedAttempts = prevFailed
+		a.mu.Unlock()
+		a.failSave(w, "users.json", err)
+		return
+	}
+	if err := a.startSessionLocked(w, u.ID); err != nil {
+		a.mu.Unlock()
+		a.failSave(w, "sessions.json", err)
+		return
+	}
+	delete(a.logins, hash)
 	name := u.Username
 	a.mu.Unlock()
 
@@ -346,12 +394,24 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 		replyError(w, http.StatusUnauthorized, "Sign in again")
 		return
 	}
+	prevHash, prevMust, prevFailed := u.PasswordHash, u.MustChangePassword, u.FailedAttempts
 	u.PasswordHash = pwHash
 	u.MustChangePassword = false
 	u.FailedAttempts = 0
+	if err := a.saveFileLocked("users.json"); err != nil {
+		u.PasswordHash = prevHash
+		u.MustChangePassword = prevMust
+		u.FailedAttempts = prevFailed
+		a.mu.Unlock()
+		a.failSave(w, "users.json", err)
+		return
+	}
+	if err := a.startSessionLocked(w, u.ID); err != nil {
+		a.mu.Unlock()
+		a.failSave(w, "sessions.json", err)
+		return
+	}
 	delete(a.logins, hash)
-	a.saveLogged("users.json")
-	a.startSessionLocked(w, u.ID)
 	name := u.Username
 	a.mu.Unlock()
 
@@ -413,13 +473,25 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 		replyError(w, http.StatusUnauthorized, "Sign in again")
 		return
 	}
+	prevHash, prevMust, prevFailed := u.PasswordHash, u.MustChangePassword, u.FailedAttempts
 	u.PasswordHash = pwHash
 	u.MustChangePassword = false
 	u.FailedAttempts = 0
-	a.saveLogged("users.json")
+	if err := a.saveFileLocked("users.json"); err != nil {
+		u.PasswordHash = prevHash
+		u.MustChangePassword = prevMust
+		u.FailedAttempts = prevFailed
+		a.mu.Unlock()
+		a.failSave(w, "users.json", err)
+		return
+	}
 	if a.revokeUserSessionsLocked(u.ID, acc.Session) > 0 {
+		if err := a.saveFileLocked("sessions.json"); err != nil {
+			a.mu.Unlock()
+			a.failSave(w, "sessions.json", err)
+			return
+		}
 		a.dirty = false
-		a.saveLogged("sessions.json")
 	}
 	name := u.Username
 	a.mu.Unlock()

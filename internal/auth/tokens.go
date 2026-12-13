@@ -140,7 +140,12 @@ func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Acc
 		Expires: exp,
 	}
 	a.tokens[id] = t
-	a.saveLogged("tokens.json")
+	if err := a.saveFileLocked("tokens.json"); err != nil {
+		delete(a.tokens, id)
+		a.mu.Unlock()
+		a.failSave(w, "tokens.json", err)
+		return
+	}
 	view := a.tokenViewLocked(t, false)
 	a.mu.Unlock()
 
@@ -167,7 +172,12 @@ func (a *Auth) HandleTokenDelete(w http.ResponseWriter, r *http.Request, acc Acc
 	}
 	name := t.Name
 	delete(a.tokens, id)
-	a.saveLogged("tokens.json")
+	if err := a.saveFileLocked("tokens.json"); err != nil {
+		a.tokens[id] = t
+		a.mu.Unlock()
+		a.failSave(w, "tokens.json", err)
+		return
+	}
 	a.mu.Unlock()
 
 	a.event(r, "token.revoked", acc.User.Username, name)
@@ -205,7 +215,12 @@ func (a *Auth) HandleAdminTokenDelete(w http.ResponseWriter, r *http.Request, _ 
 	}
 	name := t.Name
 	delete(a.tokens, id)
-	a.saveLogged("tokens.json")
+	if err := a.saveFileLocked("tokens.json"); err != nil {
+		a.tokens[id] = t
+		a.mu.Unlock()
+		a.failSave(w, "tokens.json", err)
+		return
+	}
 	a.mu.Unlock()
 
 	a.event(r, "token.revoked", owner, name)

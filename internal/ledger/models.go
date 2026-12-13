@@ -26,8 +26,7 @@ const (
 	EditScopeFuture = "future"
 	EditScopeAll    = "all"
 
-	MaxAttachmentPDFBytes   = 10 * 1024 * 1024
-	MaxAttachmentImageBytes = 10 * 1024 * 1024
+	MaxAttachmentPDFBytes = 10 * 1024 * 1024
 )
 
 var (
@@ -186,7 +185,7 @@ type ImportRequest struct {
 type ImportResult struct {
 	Imported int      `json:"imported"`
 	Skipped  int      `json:"skipped"`
-	Errors   []string `json:"errors,omitempty"`
+	Errors   []string `json:"errors,omitzero"`
 }
 
 type ExportBundle struct {

@@ -17,21 +17,19 @@ var staticFiles embed.FS
 const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type Server struct {
-	addr      string
-	configDir string
-	auth      *auth.Auth
-	store     *ledger.Store
-	mux       *http.ServeMux
-	assets    map[string]func() (*asset, error)
+	addr   string
+	auth   *auth.Auth
+	store  *ledger.Store
+	mux    *http.ServeMux
+	assets map[string]func() (*asset, error)
 }
 
-func New(addr, configDir string, authSvc *auth.Auth, store *ledger.Store) *Server {
+func New(addr string, authSvc *auth.Auth, store *ledger.Store) *Server {
 	return &Server{
-		addr:      addr,
-		configDir: configDir,
-		auth:      authSvc,
-		store:     store,
-		mux:       http.NewServeMux(),
+		addr:  addr,
+		auth:  authSvc,
+		store: store,
+		mux:   http.NewServeMux(),
 	}
 }
 
@@ -125,6 +123,7 @@ func (s *Server) Setup() error {
 
 	s.route("GET /api/spaces/{space}/recurring", spaceRead, s.handleListRecurring)
 	s.route("POST /api/spaces/{space}/recurring", spaceWrite, s.handleCreateRecurring)
+	s.route("POST /api/spaces/{space}/recurring/materialize", spaceWrite, s.handleMaterializeRecurring)
 	s.route("PUT /api/spaces/{space}/recurring/{id}", spaceWrite, s.handleUpdateRecurring)
 	s.route("DELETE /api/spaces/{space}/recurring/{id}", spaceWrite, s.handleDeleteRecurring)
 	s.route("POST /api/spaces/{space}/recurring/{id}/pause", spaceWrite, s.handlePauseRecurring)
@@ -143,6 +142,7 @@ func (s *Server) Setup() error {
 }
 
 func (s *Server) Run() error {
+	go s.materializeLoop()
 	slog.Info("listening", "addr", s.addr)
 	srv := &http.Server{
 		Addr:              s.addr,
@@ -150,6 +150,18 @@ func (s *Server) Run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.ListenAndServe()
+}
+
+func (s *Server) materializeLoop() {
+	run := func() {
+		if err := s.store.MaterializeAll(time.Now().UTC().Format("2006-01-02")); err != nil {
+			slog.Error("failed to materialize recurring rules", "err", err)
+		}
+	}
+	run()
+	for range time.Tick(time.Hour) {
+		run()
+	}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request, _ auth.Access) {

@@ -3,7 +3,7 @@ package ledger
 import (
 	"cmp"
 	"fmt"
-	"math"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -11,36 +11,9 @@ import (
 )
 
 func validateRecurringRule(r *RecurringRule, cfg Config) error {
-	r.Name = strings.TrimSpace(r.Name)
-	if r.Name == "" {
-		return fmt.Errorf("%w: name is required", ErrInvalid)
+	if err := validateEntryFields(&r.Name, &r.Type, &r.Amount, &r.Currency, &r.Category, &r.Tags, &r.Notes, cfg); err != nil {
+		return err
 	}
-	if r.Type != TypeExpense && r.Type != TypeIncome {
-		return fmt.Errorf("%w: type must be expense or income", ErrInvalid)
-	}
-	if math.IsNaN(r.Amount) || math.IsInf(r.Amount, 0) || r.Amount <= 0 {
-		return fmt.Errorf("%w: amount must be positive", ErrInvalid)
-	}
-	r.Amount = math.Round(r.Amount*100) / 100
-	if r.Currency == "" {
-		r.Currency = cfg.DefaultCurrency
-	} else {
-		code := strings.ToUpper(strings.TrimSpace(r.Currency))
-		if !IsValidCurrency(code) {
-			return fmt.Errorf("%w: invalid currency %q", ErrInvalid, r.Currency)
-		}
-		r.Currency = code
-	}
-	r.Category = strings.TrimSpace(r.Category)
-	if r.Category == "" {
-		if r.Type == TypeIncome {
-			r.Category = DefaultIncomeCategory
-		} else {
-			r.Category = DefaultExpenseCategory
-		}
-	}
-	r.Tags = normalizeTags(r.Tags)
-	r.Notes = strings.TrimSpace(r.Notes)
 	if _, err := parseYMD(r.StartDate); err != nil {
 		return fmt.Errorf("%w: invalid startDate", ErrInvalid)
 	}
@@ -115,15 +88,15 @@ func occurrenceAt(start time.Time, interval string, intervalDays, step int) time
 	}
 }
 
-func (s *Store) ListRecurringRules(spaceID, todayYMD string) ([]RecurringRule, error) {
+func (s *Store) ListRecurringRules(spaceID string) ([]RecurringRule, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return nil, err
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if err := sp.materializeLocked(todayYMD); err != nil {
-		return nil, err
+	if sp.deleted {
+		return nil, ErrNotFound
 	}
 	return cloneConfig(sp.cfg).RecurringRules, nil
 }
@@ -139,16 +112,21 @@ func (s *Store) CreateRecurringRule(spaceID string, rule RecurringRule, todayYMD
 func (s *spaceStore) createRecurringRule(rule RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return RecurringRule{}, ErrNotFound
+	}
 	if err := validateRecurringRule(&rule, s.cfg); err != nil {
 		return RecurringRule{}, err
 	}
 	rule.ID = uuid.NewV7().String()
 	rule.Active = true
 	rule.LastGeneratedDate = ""
-	s.cfg.RecurringRules = append(s.cfg.RecurringRules, rule)
-	if err := s.saveConfigLocked(); err != nil {
+	nextCfg := cloneConfig(s.cfg)
+	nextCfg.RecurringRules = append(nextCfg.RecurringRules, rule)
+	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return RecurringRule{}, err
 	}
+	s.cfg = nextCfg
 	if err := s.materializeLocked(todayYMD); err != nil {
 		return RecurringRule{}, err
 	}
@@ -170,6 +148,9 @@ func (s *Store) UpdateRecurringRule(spaceID, id string, next RecurringRule, toda
 func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return RecurringRule{}, ErrNotFound
+	}
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
 	if idx < 0 {
 		return RecurringRule{}, ErrNotFound
@@ -185,10 +166,12 @@ func (s *spaceStore) updateRecurringRule(id string, next RecurringRule, todayYMD
 	} else {
 		next.LastGeneratedDate = existing.LastGeneratedDate
 	}
-	s.cfg.RecurringRules[idx] = next
-	if err := s.saveConfigLocked(); err != nil {
+	nextCfg := cloneConfig(s.cfg)
+	nextCfg.RecurringRules[idx] = next
+	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return RecurringRule{}, err
 	}
+	s.cfg = nextCfg
 	if next.Active {
 		if err := s.materializeLocked(todayYMD); err != nil {
 			return RecurringRule{}, err
@@ -208,14 +191,19 @@ func (s *Store) PauseRecurringRule(spaceID, id string) (RecurringRule, error) {
 func (s *spaceStore) pauseRecurringRule(id string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return RecurringRule{}, ErrNotFound
+	}
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
 	if idx < 0 {
 		return RecurringRule{}, ErrNotFound
 	}
-	s.cfg.RecurringRules[idx].Active = false
-	if err := s.saveConfigLocked(); err != nil {
+	nextCfg := cloneConfig(s.cfg)
+	nextCfg.RecurringRules[idx].Active = false
+	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return RecurringRule{}, err
 	}
+	s.cfg = nextCfg
 	return s.cfg.RecurringRules[idx], nil
 }
 
@@ -230,6 +218,9 @@ func (s *Store) ResumeRecurringRule(spaceID, id string, next RecurringRule, toda
 func (s *spaceStore) resumeRecurringRule(id string, next RecurringRule, todayYMD string) (RecurringRule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return RecurringRule{}, ErrNotFound
+	}
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
 	if idx < 0 {
 		return RecurringRule{}, ErrNotFound
@@ -242,10 +233,12 @@ func (s *spaceStore) resumeRecurringRule(id string, next RecurringRule, todayYMD
 	next.UserID = cmp.Or(existing.UserID, next.UserID)
 	next.Active = true
 	next.LastGeneratedDate = ""
-	s.cfg.RecurringRules[idx] = next
-	if err := s.saveConfigLocked(); err != nil {
+	nextCfg := cloneConfig(s.cfg)
+	nextCfg.RecurringRules[idx] = next
+	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return RecurringRule{}, err
 	}
+	s.cfg = nextCfg
 	if err := s.materializeLocked(todayYMD); err != nil {
 		return RecurringRule{}, err
 	}
@@ -263,14 +256,19 @@ func (s *Store) DeleteRecurringRule(spaceID, id string, deleteHistory bool) erro
 func (s *spaceStore) deleteRecurringRule(id string, deleteHistory bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return ErrNotFound
+	}
 	idx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == id })
 	if idx < 0 {
 		return ErrNotFound
 	}
-	s.cfg.RecurringRules = slices.Delete(s.cfg.RecurringRules, idx, idx+1)
-	if err := s.saveConfigLocked(); err != nil {
+	nextCfg := cloneConfig(s.cfg)
+	nextCfg.RecurringRules = slices.Delete(nextCfg.RecurringRules, idx, idx+1)
+	if err := s.saveConfigValueLocked(nextCfg); err != nil {
 		return err
 	}
+	s.cfg = nextCfg
 	if !deleteHistory {
 		return nil
 	}
@@ -309,18 +307,77 @@ func (s *Store) MaterializeRecurring(spaceID, todayYMD string) error {
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if sp.deleted {
+		return ErrNotFound
+	}
 	return sp.materializeLocked(todayYMD)
 }
 
-func (s *spaceStore) materializeLocked(todayYMD string) error {
-	if todayYMD == "" {
-		todayYMD = time.Now().UTC().Format("2006-01-02")
-	}
-	today, err := parseYMD(todayYMD)
+func (s *Store) MaterializeAll(todayYMD string) error {
+	entries, err := os.ReadDir(s.spacesDir)
 	if err != nil {
-		today = time.Now().UTC()
-		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+		return err
 	}
+	var firstErr error
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if err := s.MaterializeRecurring(e.Name(), todayYMD); err != nil && err != ErrNotFound && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func clampMaterializeToday(todayYMD string) time.Time {
+	now := time.Now().UTC()
+	serverToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if todayYMD == "" {
+		return serverToday
+	}
+	parsed, err := parseYMD(todayYMD)
+	if err != nil {
+		return serverToday
+	}
+	minDay := serverToday.AddDate(0, 0, -1)
+	maxDay := serverToday.AddDate(0, 0, 1)
+	if parsed.Before(minDay) {
+		return minDay
+	}
+	if parsed.After(maxDay) {
+		return maxDay
+	}
+	return parsed
+}
+
+func initialStep(start, lastGen time.Time, interval string, intervalDays int) int {
+	if lastGen.Before(start) {
+		return 0
+	}
+	days := int(lastGen.Sub(start) / (24 * time.Hour))
+	var step int
+	switch interval {
+	case IntervalDaily:
+		step = days
+	case IntervalCustomDays:
+		step = days / max(1, intervalDays)
+	case IntervalWeekly:
+		step = days / 7
+	case IntervalMonthly:
+		step = (lastGen.Year()-start.Year())*12 + int(lastGen.Month()-start.Month())
+	case IntervalQuarterly:
+		step = ((lastGen.Year()-start.Year())*12 + int(lastGen.Month()-start.Month())) / 3
+	case IntervalYearly:
+		step = lastGen.Year() - start.Year()
+	default:
+		step = days
+	}
+	return max(0, step-1)
+}
+
+func (s *spaceStore) materializeLocked(todayYMD string) error {
+	today := clampMaterializeToday(todayYMD)
 
 	yearCache := map[int][]Transaction{}
 	dirtyYears := map[int]bool{}
@@ -362,9 +419,10 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		return nil
 	}
 
+	nextCfg := cloneConfig(s.cfg)
 	cfgDirty := false
-	for i := range s.cfg.RecurringRules {
-		rule := &s.cfg.RecurringRules[i]
+	for i := range nextCfg.RecurringRules {
+		rule := &nextCfg.RecurringRules[i]
 		if !rule.Active {
 			continue
 		}
@@ -395,7 +453,12 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		if start.After(limit) {
 			continue
 		}
-		for step := 0; step < 4000; step++ {
+		startStep := 0
+		if hasLast {
+			startStep = initialStep(start, lastGen, rule.Interval, rule.IntervalDays)
+		}
+		generated := 0
+		for step := startStep; generated < 4000; step++ {
 			occ := occurrenceAt(start, rule.Interval, rule.IntervalDays, step)
 			if occ.After(limit) {
 				if hasEnd && occ.After(end) && !today.Before(end) {
@@ -438,6 +501,7 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 			}
 			rule.LastGeneratedDate = formatYMD(occ)
 			cfgDirty = true
+			generated++
 		}
 	}
 
@@ -447,7 +511,10 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		}
 	}
 	if cfgDirty {
-		return s.saveConfigLocked()
+		if err := s.saveConfigValueLocked(nextCfg); err != nil {
+			return err
+		}
+		s.cfg = nextCfg
 	}
 	return nil
 }
@@ -524,7 +591,8 @@ func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transac
 
 	ruleIdx := slices.IndexFunc(s.cfg.RecurringRules, func(r RecurringRule) bool { return r.ID == existing.RecurringID })
 	if ruleIdx >= 0 {
-		r := &s.cfg.RecurringRules[ruleIdx]
+		nextCfg := cloneConfig(s.cfg)
+		r := &nextCfg.RecurringRules[ruleIdx]
 		r.Name = updated.Name
 		r.Type = updated.Type
 		r.Amount = updated.Amount
@@ -532,9 +600,10 @@ func (s *spaceStore) updateRecurringTransactionsLocked(existing, updated Transac
 		r.Category = updated.Category
 		r.Tags = slices.Clone(updated.Tags)
 		r.Notes = updated.Notes
-		if err := s.saveConfigLocked(); err != nil {
+		if err := s.saveConfigValueLocked(nextCfg); err != nil {
 			return Transaction{}, err
 		}
+		s.cfg = nextCfg
 	}
 	return updated, nil
 }

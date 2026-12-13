@@ -1643,7 +1643,7 @@ Object.assign(ui, {
         frame: 0,
         at: { x: 0, y: 0 },
         watch: null,
-        drawable: 'input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel], textarea:not(.xterm-helper-textarea)',
+        drawable: 'input:not([type]), input[type=text], input[type=password], input[type=search], input[type=email], input[type=url], input[type=tel], textarea:not(.xterm-helper-textarea)',
         copied: ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariantNumeric', 'fontFeatureSettings', 'fontKerning', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textTransform', 'textIndent', 'textAlign', 'tabSize'],
 
         init() {
@@ -1712,8 +1712,9 @@ Object.assign(ui, {
             m.style.width = `${f.offsetWidth}px`;
             m.style.whiteSpace = area ? 'pre-wrap' : 'pre';
             m.style.overflowWrap = area ? 'break-word' : 'normal';
-            k.before.nodeValue = f.value.slice(0, f.selectionEnd);
-            k.after.nodeValue = f.value.slice(f.selectionEnd);
+            const text = f.type === 'password' ? '\u2022'.repeat(f.value.length) : f.value;
+            k.before.nodeValue = text.slice(0, f.selectionEnd);
+            k.after.nodeValue = text.slice(f.selectionEnd);
             const mr = m.getBoundingClientRect();
             const kr = k.mark.getBoundingClientRect();
             return {

@@ -81,7 +81,7 @@ type Token struct {
 	Hash    string    `json:"hash"`
 	Scope   string    `json:"scope"`
 	Created time.Time `json:"created"`
-	Expires time.Time `json:"expires,omitempty"`
+	Expires time.Time `json:"expires,omitzero"`
 }
 
 type Perm string
@@ -176,6 +176,13 @@ func (a *Auth) SetOnSpaceDeleted(fn func(spaceID string)) {
 	a.mu.Unlock()
 }
 
+func (a *Auth) HasSpace(spaceID string) bool {
+	a.mu.Lock()
+	_, ok := a.spaces[spaceID]
+	a.mu.Unlock()
+	return ok
+}
+
 func (a *Auth) loadJSON(name string, dst any) error {
 	data, err := os.ReadFile(filepath.Join(a.cfg.Dir, name))
 	if errors.Is(err, os.ErrNotExist) {
@@ -211,6 +218,11 @@ func (a *Auth) saveLogged(name string) {
 	if err := a.saveFileLocked(name); err != nil {
 		slog.Error("failed to save auth state", "file", name, "err", err)
 	}
+}
+
+func (a *Auth) failSave(w http.ResponseWriter, file string, err error) {
+	slog.Error("failed to save auth state", "file", file, "err", err)
+	replyError(w, http.StatusInternalServerError, "Failed to save changes")
 }
 
 func writeJSON(dir, name string, v any) error {

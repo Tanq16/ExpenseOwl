@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -139,7 +140,7 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request, 
 		SortDir:     q.Get("sortDir"),
 		TZOffsetMin: queryTZOffset(r),
 	}
-	res, err := s.store.ListTransactions(a.Space, query, queryToday(r))
+	res, err := s.store.ListTransactions(a.Space, query)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -265,10 +266,17 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request, a a
 		return
 	}
 	defer f.Close()
-	if att.MimeType != "" {
-		w.Header().Set("Content-Type", att.MimeType)
+	mime, ok := ledger.CanonicalAttachmentMime(att.Ext)
+	if !ok {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename=%q`, att.Filename))
+	w.Header().Set("Content-Type", mime)
+	disp := "attachment"
+	if strings.HasPrefix(mime, "image/") {
+		disp = "inline"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename=%q`, disp, att.Filename))
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	info, err := f.Stat()
 	if err != nil {
@@ -280,12 +288,20 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request, a a
 }
 
 func (s *Server) handleListRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	rules, err := s.store.ListRecurringRules(a.Space, queryToday(r))
+	rules, err := s.store.ListRecurringRules(a.Space)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	writeJSON(w, r, http.StatusOK, rules)
+}
+
+func (s *Server) handleMaterializeRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
+	if err := s.store.MaterializeRecurring(a.Space, queryToday(r)); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleCreateRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -385,7 +401,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, a auth.
 		query.Currency = "ALL"
 	}
 	var buf bytes.Buffer
-	if err := s.store.ExportCSV(a.Space, &buf, query, queryToday(r)); err != nil {
+	if err := s.store.ExportCSV(a.Space, &buf, query); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -396,7 +412,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, a auth.
 }
 
 func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	bundle, err := s.store.ExportJSON(a.Space, queryToday(r))
+	bundle, err := s.store.ExportJSON(a.Space)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -406,15 +422,33 @@ func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request, a auth
 }
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	var buf bytes.Buffer
-	if err := s.store.ExportBackupZIP(a.Space, &buf); err != nil {
+	tmp, err := os.CreateTemp("", "expenseowl-backup-*.zip")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	defer tmp.Close()
+
+	if err := s.store.ExportBackupZIP(a.Space, tmp); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	info, err := tmp.Stat()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-backup.zip"`)
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.WriteHeader(http.StatusOK)
-	w.Write(buf.Bytes())
+	_, _ = io.Copy(w, tmp)
 }
 
 func (s *Server) handleImportTransactions(w http.ResponseWriter, r *http.Request, a auth.Access) {

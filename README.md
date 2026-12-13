@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="ExpenseOwl Logo" width="160">
+  <img src="internal/server/static/icons/logo.svg" alt="ExpenseOwl Logo" width="160">
   <h1>ExpenseOwl</h1>
 
   <a href="https://github.com/tanq16/expenseowl/actions/workflows/release.yml"><img alt="Build Workflow" src="https://github.com/tanq16/expenseowl/actions/workflows/release.yml/badge.svg"></a>&nbsp;<a href="https://github.com/tanq16/expenseowl/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/tanq16/expenseowl"></a>&nbsp;<a href="https://hub.docker.com/r/tanq16/expenseowl"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/tanq16/expenseowl"></a><br><br>
@@ -89,7 +89,7 @@ docker run -d --name expenseowl \
 
 On Linux, add `--user "$(id -u):$(id -g)"` so files in the mounted folder stay yours.
 
-Available at `http://localhost:8080`. The same setup as a compose file:
+Run `docker logs expenseowl` to read the first-run setup token, then open `http://localhost:8080`. The same setup as a compose file:
 
 ```yaml
 services:

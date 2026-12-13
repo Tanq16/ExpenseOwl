@@ -27,17 +27,22 @@ func (a *Auth) cookie(w http.ResponseWriter, suffix, value string, maxAge time.D
 	})
 }
 
-func (a *Auth) startSessionLocked(w http.ResponseWriter, userID string) {
+func (a *Auth) startSessionLocked(w http.ResponseWriter, userID string) error {
 	raw := randomSecret()
+	hash := digest(raw)
 	now := time.Now()
-	a.sessions[digest(raw)] = &Session{
+	a.sessions[hash] = &Session{
 		UserID:   userID,
 		Created:  now,
 		LastSeen: now,
 	}
+	if err := a.saveFileLocked("sessions.json"); err != nil {
+		delete(a.sessions, hash)
+		return err
+	}
 	a.dirty = false
-	a.saveLogged("sessions.json")
 	a.cookie(w, "_session", raw, sessionAbsolute)
+	return nil
 }
 
 func (a *Auth) session(value string) (Access, bool) {
@@ -121,9 +126,17 @@ func (a *Auth) HandleMe(w http.ResponseWriter, _ *http.Request, acc Access) {
 
 func (a *Auth) HandleLogout(w http.ResponseWriter, _ *http.Request, acc Access) {
 	a.mu.Lock()
+	prev := a.sessions[acc.Session]
 	a.endSessionLocked(acc.Session)
+	if err := a.saveFileLocked("sessions.json"); err != nil {
+		if prev != nil {
+			a.sessions[acc.Session] = prev
+		}
+		a.mu.Unlock()
+		a.failSave(w, "sessions.json", err)
+		return
+	}
 	a.dirty = false
-	a.saveLogged("sessions.json")
 	a.mu.Unlock()
 	a.cookie(w, "_session", "", -time.Second)
 	w.WriteHeader(http.StatusNoContent)

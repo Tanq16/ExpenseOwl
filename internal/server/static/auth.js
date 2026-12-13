@@ -131,11 +131,11 @@ const authUI = {
                 ${ui.status(on ? 'On' : 'Off', on ? 'green' : 'neutral')}
             </header>
             <p class="text-sm text-overlay1">${on ? 'An authenticator code is required when you sign in.' : 'Add a TOTP authenticator app for an extra step at sign-in.'}</p>
-            <div>
+            <footer class="flex">
                 ${on
                     ? ui.button('Remove two-factor', { icon: 'shield-off', variant: 'danger', attrs: 'data-mfa-remove' })
                     : ui.button('Set up two-factor', { icon: 'shield-check', variant: 'primary', attrs: 'data-mfa-setup' })}
-            </div>
+            </footer>
         </section>`;
     },
 
@@ -264,7 +264,7 @@ const authUI = {
                 return `<li class="group flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-colors hover:bg-surface0/50">
                     <div class="min-w-0 flex-1">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="truncate text-sm font-medium text-text">${ui.esc(t.name)}</span>
+                            <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(t.name)}</span>
                             ${ui.chip(t.prefix, { mono: true })}
                             ${ui.chip(exp.text, { tone: exp.tone })}
                         </div>
@@ -729,16 +729,16 @@ const authUI = {
                                 </div>
                                 ${ui.iconButton('pencil', { tip: 'Rename', size: 'sm', attrs: `data-sp-rename="${ui.esc(sp.id)}"` })}
                             </header>
-                            <div>
-                                <p class="${ui.cls.label} mb-2">Members</p>
+                            <section class="flex flex-col gap-2">
+                                <p class="${ui.cls.label}">Members</p>
                                 <div class="flex flex-wrap gap-1.5">
                                     ${sp.members.map((m) => `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 ${shared ? 'pr-1' : 'pr-2.5'} py-1 pl-1 text-xs font-medium text-text">
-                                        ${ui.avatar(m.username, authUI.userTone(m.username), 'size-5 text-[10px]')}
+                                        ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
                                         <span>${ui.esc(m.username)}</span>
                                         ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red"><i data-lucide="x" class="size-3"></i></button>` : ''}
                                     </span>`).join('')}
                                 </div>
-                            </div>
+                            </section>
                             ${shared ? `<footer class="mt-auto flex items-center gap-2 pt-1">
                                 ${canAdd ? ui.button('Add member', { icon: 'user-plus', size: 'sm', attrs: `data-sp-add-mem="${ui.esc(sp.id)}"` }) : ''}
                                 <span class="ml-auto">${ui.iconButton('trash-2', { tip: 'Delete account', size: 'sm', variant: 'danger', attrs: `data-sp-del="${ui.esc(sp.id)}"` })}</span>
@@ -760,10 +760,10 @@ const authUI = {
                         size: 'sm',
                         body: `<form id="adm-new-space" novalidate class="flex flex-col gap-4 pt-1">
                             ${ui.field('Account name', ui.input({ name: 'sp-name', placeholder: 'Household, Family...', attrs: 'autofocus' }))}
-                            <div>
-                                <p class="${ui.cls.label} mb-1.5 px-1">Members</p>
+                            <section class="flex flex-col gap-1.5">
+                                <p class="${ui.cls.label} px-1">Members</p>
                                 <div class="flex flex-col gap-0.5">${users.map((u) => ui.checkbox({ name: `sp-u-${u.id}`, label: u.username })).join('')}</div>
-                            </div>
+                            </section>
                         </form>`,
                         footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Create', { variant: 'primary', type: 'submit', attrs: 'form="adm-new-space" data-sp-submit' })}`,
                     });
@@ -831,7 +831,7 @@ const authUI = {
                             title: `Add member to ${sp.name}`,
                             icon: 'user-plus',
                             size: 'sm',
-                            body: `<form id="sp-mem-form" class="pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}</form>`,
+                            body: `<form id="sp-mem-form" novalidate class="pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}</form>`,
                             footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Add', { variant: 'primary', type: 'submit', attrs: 'form="sp-mem-form"' })}`,
                         });
                         m.el.addEventListener('ui-change', (ev) => { if (ev.detail.name === 'sp-mem-user') chosen = ev.detail.value; });
@@ -852,7 +852,7 @@ const authUI = {
                         const last = sp.members.length <= 1;
                         const { ok } = await ui.confirm({
                             title: `Remove ${rmMem.dataset.uname}?`,
-                            message: last ? 'This is the last member. Removing them will delete this shared account and its ledger data.' : `${rmMem.dataset.uname} will lose access to ${sp.name}.`,
+                            message: last ? 'This is the last member. Removing them will delete this shared account and its ledger data.' : `${ui.esc(rmMem.dataset.uname)} will lose access to ${ui.esc(sp.name)}.`,
                             confirmLabel: 'Remove',
                             danger: true,
                             icon: 'user-minus',
@@ -912,7 +912,7 @@ const authUI = {
                             ${ui.avatar(t.ownerUsername || '?', authUI.userTone(t.ownerUsername), 'size-8 text-xs')}
                             <div class="min-w-0 flex-1">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <span class="truncate text-sm font-medium text-text">${ui.esc(t.name)}</span>
+                                    <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(t.name)}</span>
                                     ${ui.chip(t.prefix, { mono: true })}
                                     ${ui.chip(exp.text, { tone: exp.tone })}
                                 </div>
@@ -940,15 +940,15 @@ const authUI = {
             admin: true,
             nav: ['Activity', 'scroll-text'],
             render() {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                return `<div class="flex h-full min-h-0 flex-col">
+                    <div class="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3">
                         <h1 class="font-display text-2xl text-text">Activity</h1>
                         <div class="flex items-center gap-2">
                             ${ui.iconButton('refresh-cw', { tip: 'Refresh', variant: 'secondary', action: 'adm-log-refresh' })}
                             ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
                         </div>
                     </div>
-                    <section class="${ui.cls.panel} p-4" data-adm-log></section>
+                    <section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col p-4" data-adm-log></section>
                 </div>`;
             },
             async mount(el) {
@@ -956,12 +956,12 @@ const authUI = {
                 const draw = async () => {
                     const events = await api.get('/api/admin/log');
                     if (!events.length) {
-                        host.innerHTML = ui.empty({ icon: 'scroll-text', title: 'No auth events yet', fill: false });
+                        host.innerHTML = ui.empty({ icon: 'scroll-text', title: 'No auth events yet' });
                         ui.icons(host);
                         return;
                     }
                     const th = 'px-3 pb-2 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
-                    host.innerHTML = `<div data-scroll="lane" class="max-h-[70dvh] overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
+                    host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                         <thead class="sticky top-0 z-10 bg-mantle"><tr>
                             <th class="${th}">Event</th>
                             <th class="${th}">User</th>

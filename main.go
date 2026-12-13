@@ -54,13 +54,14 @@ func main() {
 		slog.Error("failed to initialize store", "err", err)
 		os.Exit(1)
 	}
+	store.SetSpaceValidator(authSvc.HasSpace)
 	authSvc.SetOnSpaceDeleted(func(spaceID string) {
 		if err := store.DeleteSpace(spaceID); err != nil {
 			slog.Error("failed to delete space data", "space", spaceID, "err", err)
 		}
 	})
 
-	srv := server.New(*listen, *configDir, authSvc, store)
+	srv := server.New(*listen, authSvc, store)
 	if err := srv.Setup(); err != nil {
 		slog.Error("failed to set up server", "err", err)
 		os.Exit(1)

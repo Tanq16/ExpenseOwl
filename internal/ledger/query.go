@@ -42,6 +42,7 @@ func CurrentCycle(todayYMD string, startDay int, label string) CycleInfo {
 		now := time.Now().UTC()
 		today = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	}
+	todayYMD = formatYMD(today)
 	y, m := today.Year(), int(today.Month())
 	for _, offset := range []int{0, -1, 1} {
 		t := time.Date(y, time.Month(m)+time.Month(offset), 1, 0, 0, 0, 0, time.UTC)
@@ -53,19 +54,19 @@ func CurrentCycle(todayYMD string, startDay int, label string) CycleInfo {
 	return CycleForMonth(y, m, startDay, label)
 }
 
-func (s *Store) ListTransactions(spaceID string, q TransactionQuery, todayYMD string) (TransactionListResult, error) {
+func (s *Store) ListTransactions(spaceID string, q TransactionQuery) (TransactionListResult, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return TransactionListResult{}, err
 	}
-	return sp.listTransactions(q, todayYMD)
+	return sp.listTransactions(q)
 }
 
-func (s *spaceStore) listTransactions(q TransactionQuery, todayYMD string) (TransactionListResult, error) {
+func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.materializeLocked(todayYMD); err != nil {
-		return TransactionListResult{}, err
+	if s.deleted {
+		return TransactionListResult{}, ErrNotFound
 	}
 	all, err := s.loadAllTransactionsLocked()
 	if err != nil {
@@ -242,8 +243,8 @@ func (s *Store) Analyze(spaceID, period, currency, category, todayYMD string, tz
 func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffsetMin int) (AnalysisResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.materializeLocked(todayYMD); err != nil {
-		return AnalysisResult{}, err
+	if s.deleted {
+		return AnalysisResult{}, ErrNotFound
 	}
 	all, err := s.loadAllTransactionsLocked()
 	if err != nil {
@@ -276,7 +277,7 @@ func (s *spaceStore) analyze(period, currency, category, todayYMD string, tzOffs
 	endDate = todayYMD
 	switch period {
 	case "last_month":
-		startDate = formatYMD(today.AddDate(0, -1, 0))
+		startDate = formatYMD(addMonthsClamped(today, -1))
 	case "6_months":
 		startDate = formatYMD(time.Date(today.Year(), today.Month()-5, 1, 0, 0, 0, 0, time.UTC))
 	case "ytd":

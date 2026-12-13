@@ -102,15 +102,21 @@ function buildTxTimestamp(ymdStr) {
 function parseAmount(raw) {
     const cleaned = String(raw ?? '').trim().replace(/\s+/g, '').replace(/[^0-9.,-]/g, '');
     if (!cleaned) return NaN;
+    const commaCount = (cleaned.match(/,/g) || []).length;
+    const dotCount = (cleaned.match(/\./g) || []).length;
     let normalized = cleaned;
-    const lastComma = cleaned.lastIndexOf(',');
-    const lastDot = cleaned.lastIndexOf('.');
-    if (lastComma > lastDot) {
-        normalized = cleaned.replace(/\./g, '').replace(',', '.');
-    } else if (lastDot > lastComma) {
+    if (commaCount > 0 && dotCount > 0) {
+        if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+            normalized = cleaned.replace(/\./g, '').replace(',', '.');
+        } else {
+            normalized = cleaned.replace(/,/g, '');
+        }
+    } else if (commaCount > 1) {
         normalized = cleaned.replace(/,/g, '');
-    } else {
-        normalized = cleaned.replace(',', '.');
+    } else if (commaCount === 1) {
+        normalized = /^-?\d{1,3},\d{3}$/.test(cleaned) ? cleaned.replace(',', '') : cleaned.replace(',', '.');
+    } else if (dotCount > 1) {
+        normalized = cleaned.replace(/\./g, '');
     }
     const n = Number(normalized);
     return Number.isFinite(n) ? Math.abs(n) : NaN;
@@ -196,7 +202,7 @@ async function compressImageIfNeeded(file) {
 
 function openImageViewer(src, title) {
     const viewer = document.createElement('section');
-    viewer.className = 'fixed inset-0 z-[75] flex items-center justify-center bg-base [animation:fade-in_.15s_ease-out]';
+    viewer.className = 'fixed inset-0 z-60 flex items-center justify-center bg-base [animation:fade-in_.15s_ease-out]';
     viewer.innerHTML = `
         <img src="${ui.esc(src)}" alt="${ui.esc(title)}" class="max-h-full max-w-full object-contain">
         <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 p-3 *:pointer-events-auto">
@@ -208,7 +214,7 @@ function openImageViewer(src, title) {
     ui.icons(viewer);
     const close = () => {
         viewer.remove();
-        document.removeEventListener('keydown', onKey);
+        document.removeEventListener('keydown', onKey, true);
     };
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     document.addEventListener('keydown', onKey, true);
@@ -252,33 +258,35 @@ function renderAmount(tx) {
 }
 
 function openTransactionModal({ tx = null, onSaved = null } = {}) {
-    const isEdit = Boolean(tx);
-    let currentType = tx ? tx.type : 'expense';
-    let currentCurrency = tx ? tx.currency : (state.currency || state.config.defaultCurrency);
-    let currentDate = tx ? isoToLocalYMD(tx.date) : todayYMD();
-    let currentTags = tx ? [...(tx.tags || [])] : [];
-    let existingAttachments = tx ? [...(tx.attachments || [])] : [];
+    let savedTx = tx;
+    let isEdit = Boolean(savedTx);
+    let dirtyOnClose = false;
+    let currentType = savedTx ? savedTx.type : 'expense';
+    let currentCurrency = savedTx ? savedTx.currency : (state.currency || state.config.defaultCurrency);
+    let currentDate = savedTx ? isoToLocalYMD(savedTx.date) : todayYMD();
+    let currentTags = savedTx ? [...(savedTx.tags || [])] : [];
+    let existingAttachments = savedTx ? [...(savedTx.attachments || [])] : [];
     let pendingFiles = [];
     let editScope = 'single';
     let addMore = false;
 
     const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
     const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
-    let currentCategory = tx ? tx.category : (catList(currentType)[0] || defaultCat(currentType));
+    let currentCategory = savedTx ? savedTx.category : (catList(currentType)[0] || defaultCat(currentType));
 
     const renderAttachmentsList = () => {
         const items = [
             ...existingAttachments.map((a) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
                     <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
-                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 truncate text-left text-text hover:text-mauve">${ui.esc(a.filename)}</button>
+                    <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} text-left text-text hover:text-mauve">${ui.esc(a.filename)}</button>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-att-del="${ui.esc(a.id)}"` })}
                 </li>`),
             ...pendingFiles.map((f, idx) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
                     <i data-lucide="${f.type === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-blue"></i>
-                    <span class="min-w-0 flex-1 truncate text-text">${ui.esc(f.name)}</span>
+                    <span class="min-w-0 flex-1 ${ui.cls.rowText} text-text">${ui.esc(f.name)}</span>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(f.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-pending-del="${idx}"` })}
                 </li>`),
@@ -299,30 +307,33 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         title: isEdit ? 'Edit transaction' : 'Add transaction',
         icon: isEdit ? 'pencil' : 'plus',
         size: 'md',
+        onClose: () => {
+            if (dirtyOnClose) onSaved ? onSaved() : app.refresh();
+        },
         body: `<form id="tx-form" novalidate class="grid gap-4 pt-1 sm:grid-cols-2">
             <div class="sm:col-span-2">${ui.segmented({ name: 'tx-type', value: currentType, full: true, options: [{ value: 'expense', label: 'Expense', icon: 'arrow-up-right' }, { value: 'income', label: 'Income', icon: 'arrow-down-left' }] })}</div>
-            <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'tx-name', value: tx?.name || '', placeholder: 'Coffee, Rent, Salary...', attrs: 'autofocus' }))}</div>
-            ${ui.field('Amount', ui.input({ name: 'tx-amount', value: tx ? String(tx.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
+            <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'tx-name', value: savedTx?.name || '', placeholder: 'Coffee, Rent, Salary...', attrs: 'autofocus' }))}</div>
+            ${ui.field('Amount', ui.input({ name: 'tx-amount', value: savedTx ? String(savedTx.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
             ${ui.field('Currency', ui.select({ name: 'tx-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
             <div data-cat-wrap>${ui.field('Category', categoryFieldHtml())}</div>
             ${ui.field('Date', ui.datePicker({ name: 'tx-date', value: currentDate }))}
             <div class="sm:col-span-2">${ui.field('Tags', `<div data-tx-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${renderTagsChips()}<input name="tx-tag-input" data-tx-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
-            <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'tx-notes', value: tx?.notes || '', placeholder: 'Optional notes or receipt details', rows: 3 }))}</div>
+            <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'tx-notes', value: savedTx?.notes || '', placeholder: 'Optional notes or receipt details', rows: 3 }))}</div>
             <div class="sm:col-span-2 flex flex-col gap-2">
                 <span class="${ui.cls.label} px-1">Attachments</span>
-                ${ui.dropZone({ name: 'tx-files', title: 'Drop receipts or PDFs', hint: 'Images compressed automatically, PDFs up to 10 MB', accept: 'image/*,.pdf', multiple: true })}
+                ${ui.dropZone({ name: 'tx-files', title: 'Drop receipts or PDFs', hint: 'Images compressed automatically, files up to 10 MB', accept: 'image/*,.pdf', multiple: true })}
                 <div data-att-list>${renderAttachmentsList()}</div>
             </div>
-            ${isEdit && tx.recurringId ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'tx-scope', value: 'single', options: [
+            ${isEdit && savedTx.recurringId ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'tx-scope', value: 'single', options: [
                 { value: 'single', label: 'Only this transaction', hint: 'Leaves other occurrences and the recurring rule unchanged' },
                 { value: 'future', label: 'This and all future transactions', hint: 'Updates this entry, newer occurrences, and the recurring rule' },
                 { value: 'all', label: 'All transactions', hint: 'Updates every linked occurrence and the recurring rule' },
             ] }), { group: true })}</div>` : ''}
         </form>`,
         footer: `<div class="flex w-full flex-wrap items-center gap-2">
-            ${!isEdit ? `<div class="mr-auto">${ui.checkbox({ name: 'tx-add-more', label: 'Add more', checked: false })}</div>` : ''}
+            ${!isEdit ? `<div data-tx-add-more-wrap class="mr-auto">${ui.checkbox({ name: 'tx-add-more', label: 'Add more', checked: false })}</div>` : ''}
             ${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}
-            ${ui.button(isEdit ? 'Save' : 'Add', { icon: isEdit ? 'check' : 'plus', variant: 'primary', type: 'submit', attrs: 'form="tx-form"' })}
+            ${ui.button(isEdit ? 'Save' : 'Add', { icon: isEdit ? 'check' : 'plus', variant: 'primary', type: 'submit', attrs: 'form="tx-form" data-tx-submit' })}
         </div>`,
     });
 
@@ -377,16 +388,17 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             ui.cursor.progress(true);
             try {
                 for (const rawFile of value) {
-                    if (rawFile.type === 'application/pdf' && rawFile.size > 10 * 1024 * 1024) {
-                        ui.toast(`${rawFile.name} exceeds 10 MB PDF limit`, { tone: 'red', icon: 'alert-circle' });
+                    const file = await compressImageIfNeeded(rawFile);
+                    if (file.size > 10 * 1024 * 1024) {
+                        ui.toast(`${file.name} exceeds 10 MB limit`, { tone: 'red', icon: 'alert-circle' });
                         continue;
                     }
-                    const file = await compressImageIfNeeded(rawFile);
-                    if (isEdit) {
+                    if (isEdit && savedTx) {
                         const fd = new FormData();
                         fd.append('file', file);
-                        const att = await api.req(spaceUrl(`/transactions/${tx.id}/attachments`), { method: 'POST', body: fd });
+                        const att = await api.req(spaceUrl(`/transactions/${savedTx.id}/attachments`), { method: 'POST', body: fd });
                         existingAttachments.push(att);
+                        dirtyOnClose = true;
                     } else {
                         pendingFiles.push(file);
                     }
@@ -416,11 +428,12 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             return;
         }
         const delBtn = e.target.closest('[data-att-del]');
-        if (delBtn && isEdit) {
+        if (delBtn && isEdit && savedTx) {
             const attId = delBtn.dataset.attDel;
             try {
-                await api.del(spaceUrl(`/transactions/${tx.id}/attachments/${attId}`));
+                await api.del(spaceUrl(`/transactions/${savedTx.id}/attachments/${attId}`));
                 existingAttachments = existingAttachments.filter((a) => a.id !== attId);
+                dirtyOnClose = true;
                 refreshAtts();
                 ui.toast('Attachment removed', { tone: 'neutral', icon: 'trash-2' });
             } catch (err) {
@@ -438,6 +451,18 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
     m.el.addEventListener('input', (e) => {
         if (e.target.getAttribute('aria-invalid') === 'true') ui.invalid(e.target);
     });
+
+    const uploadPending = async (txID) => {
+        while (pendingFiles.length) {
+            const file = pendingFiles[0];
+            const fd = new FormData();
+            fd.append('file', file);
+            const att = await api.req(spaceUrl(`/transactions/${txID}/attachments`), { method: 'POST', body: fd });
+            pendingFiles.shift();
+            existingAttachments.push(att);
+            refreshAtts();
+        }
+    };
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -461,23 +486,35 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         };
 
         try {
-            if (isEdit) {
-                await api.put(spaceUrl(`/transactions/${tx.id}?scope=${encodeURIComponent(editScope)}`), payload);
+            if (isEdit && savedTx) {
+                await api.put(spaceUrl(`/transactions/${savedTx.id}?scope=${encodeURIComponent(editScope)}`), payload);
+                dirtyOnClose = true;
+                await uploadPending(savedTx.id);
+                dirtyOnClose = false;
                 ui.toast('Transaction updated', { tone: 'green', icon: 'circle-check' });
                 m.close();
             } else {
                 const created = await api.post(spaceUrl('/transactions'), payload);
-                for (const file of pendingFiles) {
-                    const fd = new FormData();
-                    fd.append('file', file);
-                    await api.req(spaceUrl(`/transactions/${created.id}/attachments`), { method: 'POST', body: fd });
-                }
+                savedTx = created;
+                isEdit = true;
+                dirtyOnClose = true;
+                const titleEl = m.el.querySelector('h2');
+                if (titleEl) titleEl.textContent = 'Edit transaction';
+                const submitBtn = m.el.querySelector('[data-tx-submit]');
+                if (submitBtn) submitBtn.lastElementChild.textContent = 'Save';
+                await uploadPending(created.id);
+                dirtyOnClose = false;
                 ui.toast('Transaction added', { tone: 'green', icon: 'circle-check' });
                 if (addMore) {
+                    savedTx = null;
+                    isEdit = false;
+                    if (titleEl) titleEl.textContent = 'Add transaction';
+                    if (submitBtn) submitBtn.lastElementChild.textContent = 'Add';
                     nameEl.value = '';
                     amtEl.value = '';
                     notesEl.value = '';
                     currentTags = [];
+                    existingAttachments = [];
                     pendingFiles = [];
                     m.el.querySelectorAll('[data-tx-tags] > span').forEach((s) => s.remove());
                     refreshAtts();
@@ -497,7 +534,7 @@ function openTransactionDetail(tx) {
     const atts = (tx.attachments || []).map((a) => `
         <li class="flex items-center gap-3 rounded-2xl bg-surface0/50 px-3 py-2.5 text-sm">
             <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
-            <span class="min-w-0 flex-1 truncate text-text">${ui.esc(a.filename)}</span>
+            <span class="min-w-0 flex-1 ${ui.cls.rowText} text-text">${ui.esc(a.filename)}</span>
             <span class="font-mono text-xs text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
             ${ui.button('Open', { size: 'sm', variant: 'secondary', attrs: `data-det-open="${ui.esc(a.id)}" data-det-mime="${ui.esc(a.mimeType)}" data-det-name="${ui.esc(a.filename)}"` })}
         </li>`).join('');
@@ -511,12 +548,12 @@ function openTransactionDetail(tx) {
         size: 'md',
         body: `<div class="flex flex-col gap-5 pt-1">
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface0/50 p-4">
-                <div><p class="text-xs text-overlay1">Amount</p><p class="mt-0.5 font-display text-2xl tabular-nums ${tx.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(tx.amount, tx.currency))}</p></div>
-                <div class="flex flex-wrap items-center gap-2">${authorName ? `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 py-1 pr-2.5 pl-1 text-xs font-medium text-text">${ui.avatar(authorName, authUI.userTone(authorName), 'size-5 text-[10px]')}${ui.esc(authorName)}</span>` : ''}${ui.chip(tx.category, { tone: catTone(tx.category) })}${tx.recurringId ? ui.chip('Recurring', { tone: 'mauve', icon: 'repeat' }) : ''}</div>
+                <div class="min-w-0"><p class="text-xs text-overlay1">Amount</p><p class="mt-0.5 font-display text-2xl tabular-nums ${tx.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(tx.amount, tx.currency))}</p></div>
+                <div class="flex flex-wrap items-center gap-2">${authorName ? `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 py-1 pr-2.5 pl-1 text-xs font-medium text-text">${ui.avatar(authorName, authUI.userTone(authorName), 'size-6 text-xs')}${ui.esc(authorName)}</span>` : ''}${ui.chip(tx.category, { tone: catTone(tx.category) })}${tx.recurringId ? ui.chip('Recurring', { tone: 'mauve', icon: 'repeat' }) : ''}</div>
             </div>
-            ${tx.tags?.length ? `<div><p class="${ui.cls.label} mb-2 px-1">Tags</p><div class="flex flex-wrap gap-1.5">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</div></div>` : ''}
-            ${tx.notes ? `<div><p class="${ui.cls.label} mb-2 px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></div>` : ''}
-            ${atts ? `<div><p class="${ui.cls.label} mb-2 px-1">Attachments</p><ul class="flex flex-col gap-2">${atts}</ul></div>` : ''}
+            ${tx.tags?.length ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Tags</p><div class="flex flex-wrap gap-1.5">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</div></section>` : ''}
+            ${tx.notes ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></section>` : ''}
+            ${atts ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Attachments</p><ul class="flex flex-col gap-2">${atts}</ul></section>` : ''}
         </div>`,
         footer: `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}`,
     });
@@ -800,15 +837,15 @@ function openImportModal() {
             <div class="grid gap-3 sm:grid-cols-4">
                 ${fields.map(([k, label]) => ui.field(label, ui.select({ name: `imp-map-${k}`, value: mapping[k], options: colOpts }))).join('')}
             </div>
-            <div>
-                <p class="${ui.cls.label} mb-2 px-1">Preview (${buildMappedTransactions().length} valid rows)</p>
+            <section class="flex flex-col gap-2">
+                <p class="${ui.cls.label} px-1">Preview (${buildMappedTransactions().length} valid rows)</p>
                 <div class="max-h-56 overflow-auto rounded-2xl bg-base p-2" data-scroll="lane">
                     <table class="w-full border-separate border-spacing-0 text-xs">
                         <thead class="sticky top-0 bg-base text-left text-overlay1"><tr><th class="px-2 pb-2">Date</th><th class="px-2 pb-2">Name</th><th class="px-2 pb-2">Category</th><th class="px-2 pb-2 text-right">Amount</th></tr></thead>
                         <tbody>${preview.map((t) => `<tr class="hover:bg-surface0/50"><td class="px-2 py-1.5 font-mono text-overlay1">${fmtLocalDate(t.date)}</td><td class="px-2 py-1.5 text-text">${ui.esc(t.name)}</td><td class="px-2 py-1.5">${ui.esc(t.category || (t.type === 'income' ? 'Other Income' : 'Uncategorized'))}</td><td class="px-2 py-1.5 text-right font-mono tabular-nums ${t.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(t.amount, t.currency))}</td></tr>`).join('')}</tbody>
                     </table>
                 </div>
-            </div>`;
+            </section>`;
         ui.icons(cfgHost);
     };
 
@@ -904,7 +941,6 @@ const pages = {
                 start: state.cycle.startDate,
                 end: state.cycle.endDate,
                 currency: state.currency || state.config.defaultCurrency,
-                today: todayYMD(),
                 tzOffset: String(tzOffset()),
             });
             const data = await api.get(spaceUrl(`/transactions?${params}`));
@@ -943,8 +979,8 @@ const pages = {
                     ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
                     <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
-                            ${userAvatar(tx.userId, 'size-5 text-[10px]')}
-                            <span class="truncate text-sm font-medium text-text">${ui.esc(tx.name)}</span>
+                            ${userAvatar(tx.userId, 'size-6 text-xs')}
+                            <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
                             ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
                             ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
                             ${tx.notes ? '<i data-lucide="sticky-note" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
@@ -953,7 +989,7 @@ const pages = {
                     </span>
                     <span class="shrink-0 text-right">${renderAmount(tx)}</span>
                 </button></li>`).join('')}</ul>`
-                : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }) });
+                : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
 
             const breakdownHtml = catEntries.length
                 ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr]">
@@ -963,13 +999,13 @@ const pages = {
                         const tone = catTone(cat);
                         return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50">
                             ${ui.dot(tone)}
-                            <span class="min-w-0 flex-1 truncate text-sm text-text">${ui.esc(cat)}</span>
+                            <span class="min-w-0 flex-1 ${ui.cls.rowText} text-sm text-text">${ui.esc(cat)}</span>
                             <span class="font-mono text-xs text-overlay1 tabular-nums">${pct.toFixed(1)}%</span>
                             <span class="font-mono text-sm font-medium text-text tabular-nums">${ui.esc(fmtMoney(total, data.currency))}</span>
                         </button></li>`;
                     }).join('')}</ul>
                 </div>`
-                : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.' });
+                : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.', fill: false });
 
             body.innerHTML = `${statsHtml}
                 <div class="grid items-start gap-4 lg:grid-cols-12">
@@ -1079,6 +1115,12 @@ const pages = {
             };
 
             let lastData = null;
+            let searchTimer;
+            this.away.signal.addEventListener('abort', () => clearTimeout(searchTimer));
+            const tb = el.querySelector('[data-tx-toolbar]');
+            tb.innerHTML = `<div class="min-w-56 flex-1" data-tx-search-host>${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div><div class="contents" data-tx-filters></div>`;
+            ui.icons(tb);
+
             const fetchAndDraw = async () => {
                 renderHeader();
                 const params = new URLSearchParams({
@@ -1090,7 +1132,6 @@ const pages = {
                     q: tv.search,
                     sortBy: tv.sortBy,
                     sortDir: tv.sortDir,
-                    today: todayYMD(),
                     tzOffset: String(tzOffset()),
                 });
                 if (!tv.allDates && state.cycle) {
@@ -1112,13 +1153,12 @@ const pages = {
             };
 
             const drawToolbar = (data) => {
-                const tb = el.querySelector('[data-tx-toolbar]');
+                const filters = el.querySelector('[data-tx-filters]');
                 const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
                 const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.user || tv.search;
                 const sortVal = `${tv.sortBy}:${tv.sortDir}`;
                 const members = currentSpace()?.members || [];
-                tb.innerHTML = `
-                    <div class="min-w-56 flex-1">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div>
+                filters.innerHTML = `
                     ${ui.tonePills({ name: 'tx-type-filter', value: tv.type, options: [
                         { value: 'all', label: 'All' },
                         { value: 'expense', label: 'Expenses', tone: 'red' },
@@ -1134,7 +1174,7 @@ const pages = {
                         { value: 'amount:asc', label: 'Lowest amount' },
                     ] })}
                     ${hasFilter ? ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' }) : ''}`;
-                ui.icons(tb);
+                ui.icons(filters);
             };
 
             const drawBulk = () => {
@@ -1178,12 +1218,12 @@ const pages = {
                     </tr></thead>
                     <tbody>${data.transactions.map((tx) => {
                         const checked = tv.selected.has(tx.id);
-                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="group transition-colors hover:bg-surface0/50 data-[menu=open]:bg-surface0 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0/50' : ''}">
+                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="group transition-colors hover:bg-surface0/50 data-[menu=open]:bg-surface0 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
                             <td class="px-3 py-2.5"><button type="button" data-tx-check="${ui.esc(tx.id)}" aria-label="Select ${ui.esc(tx.name)}" class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</button></td>
                             <td class="px-3 py-2.5">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
                                     <span class="flex items-center gap-1.5">
-                                        ${userAvatar(tx.userId, 'size-5 text-[10px]')}
+                                        ${userAvatar(tx.userId, 'size-6 text-xs')}
                                         <span class="font-medium text-text">${ui.esc(tx.name)}</span>
                                         ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
                                         ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
@@ -1235,7 +1275,6 @@ const pages = {
                 return tx ? rowMenuItems(tx) : null;
             }, { signal: this.away.signal });
 
-            let searchTimer;
             el.addEventListener('ui-change', async (e) => {
                 const { name, value } = e.detail;
                 if (name === 'tx-range') { tv.allDates = value === 'all'; fetchAndDraw(); }
@@ -1290,7 +1329,16 @@ const pages = {
             });
 
             ui.on('tx-filter-cat', (b) => { tv.category = b.dataset.cat; fetchAndDraw(); });
-            ui.on('tx-clear-filters', () => { tv.type = 'all'; tv.category = ''; tv.tag = ''; tv.user = ''; tv.search = ''; fetchAndDraw(); });
+            ui.on('tx-clear-filters', () => {
+                tv.type = 'all';
+                tv.category = '';
+                tv.tag = '';
+                tv.user = '';
+                tv.search = '';
+                const sInput = el.querySelector('[data-name="tx-search"]');
+                if (sInput) sInput.value = '';
+                fetchAndDraw();
+            });
             ui.on('tx-bulk-clear', () => { tv.selected.clear(); if (lastData) drawTable(lastData); drawBulk(); });
             ui.on('tx-bulk-delete', async () => {
                 const ids = [...tv.selected];
@@ -1331,7 +1379,7 @@ const pages = {
         async mount(el) {
             if (!state.spaceId) return;
             const draw = async () => {
-                const rules = await api.get(spaceUrl(`/recurring?today=${encodeURIComponent(todayYMD())}`));
+                const rules = await api.get(spaceUrl('/recurring'));
                 const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
@@ -1343,16 +1391,16 @@ const pages = {
                     <header class="flex items-start gap-3">
                         ${ui.tile(r.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', r.type === 'income' ? 'green' : 'red')}
                         <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-5 text-[10px]')}<h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
+                            <div class="flex items-center gap-1.5">${userAvatar(r.userId, 'size-6 text-xs')}<h3 class="truncate font-display text-[16px] font-medium text-text">${ui.esc(r.name)}</h3></div>
                             <div class="mt-1 flex flex-wrap items-center gap-1.5">${ui.chip(r.category, { tone: catTone(r.category) })}${ui.status(r.active ? 'Active' : 'Paused', r.active ? 'green' : 'neutral')}</div>
                         </div>
-                        <span class="shrink-0 font-mono text-base font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
+                        <span class="shrink-0 font-mono text-[16px] font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</span>
                     </header>
                     <dl class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
-                        <div><dt class="text-overlay1">Interval</dt><dd class="mt-0.5 text-sm text-subtext1">${ui.esc(intervalLabel(r))}</dd></div>
-                        <div><dt class="text-overlay1">Start Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${ui.fmtDate(r.startDate)}</dd></div>
-                        <div><dt class="text-overlay1">End Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.endDate ? ui.fmtDate(r.endDate) : 'Indefinite'}</dd></div>
-                        <div><dt class="text-overlay1">Last Generated</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.lastGeneratedDate ? ui.fmtDate(r.lastGeneratedDate) : 'Pending'}</dd></div>
+                        <div class="min-w-0"><dt class="text-overlay1">Interval</dt><dd class="mt-0.5 text-sm text-subtext1">${ui.esc(intervalLabel(r))}</dd></div>
+                        <div class="min-w-0"><dt class="text-overlay1">Start Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${ui.fmtDate(r.startDate)}</dd></div>
+                        <div class="min-w-0"><dt class="text-overlay1">End Date</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.endDate ? ui.fmtDate(r.endDate) : 'Indefinite'}</dd></div>
+                        <div class="min-w-0"><dt class="text-overlay1">Last Generated</dt><dd class="mt-0.5 font-mono text-sm text-subtext1">${r.lastGeneratedDate ? ui.fmtDate(r.lastGeneratedDate) : 'Pending'}</dd></div>
                     </dl>
                     ${r.notes ? `<p class="line-clamp-2 text-xs text-overlay1">${ui.esc(r.notes)}</p>` : ''}
                     <footer class="mt-auto flex flex-wrap items-center gap-2 pt-1">
@@ -1499,23 +1547,23 @@ const pages = {
                         </section>
                         <section class="${ui.cls.panel} flex flex-col gap-5 p-5">
                             <header><h2 class="font-display text-[16px] font-medium text-text">Insights</h2></header>
-                            <div>
-                                <p class="${ui.cls.label} mb-2 px-1">Largest Expenses</p>
+                            <section class="flex flex-col gap-2">
+                                <p class="${ui.cls.label} px-1">Largest Expenses</p>
                                 ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                                    <div class="min-w-0"><p class="truncate text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
+                                    <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
                                     <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
                                 </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                            </div>
-                            <div>
-                                <p class="${ui.cls.label} mb-2 px-1">Consistent & Recurring Spend</p>
+                            </section>
+                            <section class="flex flex-col gap-2">
+                                <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
                                 ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
                                     <div class="min-w-0">
-                                        <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="truncate">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                        <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
                                         <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
                                     </div>
                                     <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
                                 </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                            </div>
+                            </section>
                         </section>
                     </div>`;
                 ui.icons(body);
@@ -1600,22 +1648,22 @@ const pages = {
 
                     <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                         <h2 class="font-display text-[16px] font-medium text-text">Categories</h2>
-                        <div>
-                            <p class="${ui.cls.label} mb-2 px-1">Expense Categories</p>
-                            <div data-exp-cats class="mb-2 flex flex-wrap gap-1.5">${catChips(cfg.expenseCategories, 'expense', 'Uncategorized')}</div>
+                        <section class="flex flex-col gap-2">
+                            <p class="${ui.cls.label} px-1">Expense Categories</p>
+                            <div data-exp-cats class="flex flex-wrap gap-1.5">${catChips(cfg.expenseCategories, 'expense', 'Uncategorized')}</div>
                             <form data-add-cat="expense" class="flex gap-2">
                                 <div class="flex-1">${ui.input({ name: 'new-exp-cat', placeholder: 'Add expense category' })}</div>
                                 ${ui.button('Add', { icon: 'plus', type: 'submit' })}
                             </form>
-                        </div>
-                        <div>
-                            <p class="${ui.cls.label} mb-2 px-1">Income Categories</p>
-                            <div data-inc-cats class="mb-2 flex flex-wrap gap-1.5">${catChips(cfg.incomeCategories, 'income', 'Other Income')}</div>
+                        </section>
+                        <section class="flex flex-col gap-2">
+                            <p class="${ui.cls.label} px-1">Income Categories</p>
+                            <div data-inc-cats class="flex flex-wrap gap-1.5">${catChips(cfg.incomeCategories, 'income', 'Other Income')}</div>
                             <form data-add-cat="income" class="flex gap-2">
                                 <div class="flex-1">${ui.input({ name: 'new-inc-cat', placeholder: 'Add income category' })}</div>
                                 ${ui.button('Add', { icon: 'plus', type: 'submit' })}
                             </form>
-                        </div>
+                        </section>
                     </section>
 
                     <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
@@ -1709,8 +1757,8 @@ const pages = {
                 app.refresh();
             });
             ui.on('open-import', () => openImportModal());
-            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?today=${encodeURIComponent(todayYMD())}&tzOffset=${tzOffset()}`); });
-            ui.on('exp-json', () => { location.href = spaceUrl(`/export/json?today=${encodeURIComponent(todayYMD())}`); });
+            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?tzOffset=${tzOffset()}`); });
+            ui.on('exp-json', () => { location.href = spaceUrl('/export/json'); });
             ui.on('exp-zip', () => { location.href = spaceUrl('/export/backup'); });
 
             authUI.mountPasswordPanel(el);
@@ -1722,7 +1770,6 @@ const pages = {
 
 const app = {
     current: null,
-    param: '',
     signingOut: false,
 
     async boot() {
@@ -1794,6 +1841,7 @@ const app = {
         }
         state.config = await api.get(spaceUrl('/config'));
         state.currency = state.config.defaultCurrency;
+        await api.post(spaceUrl(`/recurring/materialize?today=${encodeURIComponent(todayYMD())}`), {}).catch(() => {});
         await loadCycle();
     },
 
@@ -1837,7 +1885,7 @@ const app = {
     },
 
     route() {
-        const [rawName, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+        const [rawName] = location.hash.replace(/^#\/?/, '').split('/');
         if (app.current) pages[app.current]?.leave?.();
 
         let name = rawName;
@@ -1850,7 +1898,6 @@ const app = {
         }
 
         app.current = name;
-        app.param = decodeURIComponent(rest.join('/'));
         const page = pages[app.current];
         const header = document.querySelector('body > header');
         header.classList.toggle('hidden', Boolean(page.bare));

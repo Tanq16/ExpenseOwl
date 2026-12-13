@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,13 +20,16 @@ import (
 )
 
 type Store struct {
-	mu        sync.Mutex
-	spacesDir string
-	spaces    map[string]*spaceStore
+	mu         sync.Mutex
+	spacesDir  string
+	spaces     map[string]*spaceStore
+	deleting   map[string]bool
+	validSpace func(string) bool
 }
 
 type spaceStore struct {
 	mu             sync.Mutex
+	deleted        bool
 	dir            string
 	txDir          string
 	attachmentsDir string
@@ -41,7 +45,14 @@ func NewStore(baseDir string) (*Store, error) {
 	return &Store{
 		spacesDir: spacesDir,
 		spaces:    map[string]*spaceStore{},
+		deleting:  map[string]bool{},
 	}, nil
+}
+
+func (s *Store) SetSpaceValidator(fn func(string) bool) {
+	s.mu.Lock()
+	s.validSpace = fn
+	s.mu.Unlock()
 }
 
 func (s *Store) space(spaceID string) (*spaceStore, error) {
@@ -50,8 +61,17 @@ func (s *Store) space(spaceID string) (*spaceStore, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleting[spaceID] {
+		return nil, ErrNotFound
+	}
 	if sp, ok := s.spaces[spaceID]; ok {
+		if sp.deleted {
+			return nil, ErrNotFound
+		}
 		return sp, nil
+	}
+	if s.validSpace != nil && !s.validSpace(spaceID) {
+		return nil, ErrNotFound
 	}
 	dir := filepath.Join(s.spacesDir, spaceID)
 	txDir := filepath.Join(dir, "transactions")
@@ -79,14 +99,22 @@ func (s *Store) DeleteSpace(spaceID string) error {
 		return nil
 	}
 	s.mu.Lock()
+	s.deleting[spaceID] = true
 	sp := s.spaces[spaceID]
-	delete(s.spaces, spaceID)
 	s.mu.Unlock()
 	if sp != nil {
 		sp.mu.Lock()
-		defer sp.mu.Unlock()
+		sp.deleted = true
 	}
-	return os.RemoveAll(filepath.Join(s.spacesDir, spaceID))
+	err := os.RemoveAll(filepath.Join(s.spacesDir, spaceID))
+	if sp != nil {
+		sp.mu.Unlock()
+	}
+	s.mu.Lock()
+	delete(s.spaces, spaceID)
+	delete(s.deleting, spaceID)
+	s.mu.Unlock()
+	return err
 }
 
 func (s *spaceStore) loadConfigLocked() error {
@@ -106,12 +134,16 @@ func (s *spaceStore) loadConfigLocked() error {
 	return nil
 }
 
-func (s *spaceStore) saveConfigLocked() error {
-	data, err := json.Marshal(s.cfg, jsontext.WithIndent("  "))
+func (s *spaceStore) saveConfigValueLocked(cfg Config) error {
+	data, err := json.Marshal(cfg, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(s.configPath, data)
+}
+
+func (s *spaceStore) saveConfigLocked() error {
+	return s.saveConfigValueLocked(s.cfg)
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -160,21 +192,8 @@ func normalizeConfig(cfg Config) Config {
 }
 
 func normalizeCategories(cats []string, catchAll string) []string {
-	out := make([]string, 0, len(cats)+1)
-	seen := make(map[string]bool, len(cats)+1)
-	for _, c := range cats {
-		c = strings.TrimSpace(c)
-		if c == "" {
-			continue
-		}
-		key := strings.ToLower(c)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, c)
-	}
-	if !seen[strings.ToLower(catchAll)] {
+	out := normalizeTags(cats)
+	if !slices.ContainsFunc(out, func(c string) bool { return strings.EqualFold(c, catchAll) }) {
 		out = append(out, catchAll)
 	}
 	return out
@@ -198,37 +217,44 @@ func normalizeTags(tags []string) []string {
 	return out
 }
 
-func validateTransaction(tx *Transaction, cfg Config) error {
-	tx.Name = strings.TrimSpace(tx.Name)
-	if tx.Name == "" {
+func validateEntryFields(name, typ *string, amount *float64, currency, category *string, tags *[]string, notes *string, cfg Config) error {
+	*name = strings.TrimSpace(*name)
+	if *name == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalid)
 	}
-	if tx.Type != TypeExpense && tx.Type != TypeIncome {
+	if *typ != TypeExpense && *typ != TypeIncome {
 		return fmt.Errorf("%w: type must be expense or income", ErrInvalid)
 	}
-	if math.IsNaN(tx.Amount) || math.IsInf(tx.Amount, 0) || tx.Amount <= 0 {
+	if math.IsNaN(*amount) || math.IsInf(*amount, 0) || *amount <= 0 {
 		return fmt.Errorf("%w: amount must be positive", ErrInvalid)
 	}
-	tx.Amount = math.Round(tx.Amount*100) / 100
-	if tx.Currency == "" {
-		tx.Currency = cfg.DefaultCurrency
+	*amount = round2(*amount)
+	if *currency == "" {
+		*currency = cfg.DefaultCurrency
 	} else {
-		code := strings.ToUpper(strings.TrimSpace(tx.Currency))
+		code := strings.ToUpper(strings.TrimSpace(*currency))
 		if !IsValidCurrency(code) {
-			return fmt.Errorf("%w: invalid currency %q", ErrInvalid, tx.Currency)
+			return fmt.Errorf("%w: invalid currency %q", ErrInvalid, *currency)
 		}
-		tx.Currency = code
+		*currency = code
 	}
-	tx.Category = strings.TrimSpace(tx.Category)
-	if tx.Category == "" {
-		if tx.Type == TypeIncome {
-			tx.Category = DefaultIncomeCategory
+	*category = strings.TrimSpace(*category)
+	if *category == "" {
+		if *typ == TypeIncome {
+			*category = DefaultIncomeCategory
 		} else {
-			tx.Category = DefaultExpenseCategory
+			*category = DefaultExpenseCategory
 		}
 	}
-	tx.Tags = normalizeTags(tx.Tags)
-	tx.Notes = strings.TrimSpace(tx.Notes)
+	*tags = normalizeTags(*tags)
+	*notes = strings.TrimSpace(*notes)
+	return nil
+}
+
+func validateTransaction(tx *Transaction, cfg Config) error {
+	if err := validateEntryFields(&tx.Name, &tx.Type, &tx.Amount, &tx.Currency, &tx.Category, &tx.Tags, &tx.Notes, cfg); err != nil {
+		return err
+	}
 	if tx.Date.IsZero() {
 		tx.Date = time.Now().UTC()
 	} else {
@@ -247,6 +273,9 @@ func (s *Store) GetConfig(spaceID string) (Config, error) {
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if sp.deleted {
+		return Config{}, ErrNotFound
+	}
 	return cloneConfig(sp.cfg), nil
 }
 
@@ -273,6 +302,9 @@ func (s *Store) UpdateConfig(spaceID string, next Config) (Config, error) {
 func (s *spaceStore) updateConfig(next Config) (Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return Config{}, ErrNotFound
+	}
 	if next.CycleStartDay < 1 || next.CycleStartDay > 31 {
 		return Config{}, fmt.Errorf("%w: cycleStartDay must be between 1 and 31", ErrInvalid)
 	}
@@ -285,11 +317,11 @@ func (s *spaceStore) updateConfig(next Config) (Config, error) {
 	next.DefaultCurrency = strings.ToUpper(strings.TrimSpace(next.DefaultCurrency))
 	next.ExpenseCategories = normalizeCategories(next.ExpenseCategories, DefaultExpenseCategory)
 	next.IncomeCategories = normalizeCategories(next.IncomeCategories, DefaultIncomeCategory)
-	next.RecurringRules = s.cfg.RecurringRules
-	s.cfg = next
-	if err := s.saveConfigLocked(); err != nil {
+	next.RecurringRules = cloneConfig(s.cfg).RecurringRules
+	if err := s.saveConfigValueLocked(next); err != nil {
 		return Config{}, err
 	}
+	s.cfg = next
 	return cloneConfig(s.cfg), nil
 }
 
@@ -411,6 +443,9 @@ func (s *Store) CreateTransaction(spaceID string, tx Transaction) (Transaction, 
 func (s *spaceStore) createTransaction(tx Transaction) (Transaction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return Transaction{}, ErrNotFound
+	}
 	if err := validateTransaction(&tx, s.cfg); err != nil {
 		return Transaction{}, err
 	}
@@ -434,6 +469,9 @@ func (s *Store) GetTransaction(spaceID, id string) (Transaction, error) {
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if sp.deleted {
+		return Transaction{}, ErrNotFound
+	}
 	tx, _, _, _, err := sp.findTransactionLocked(id)
 	return tx, err
 }
@@ -449,6 +487,9 @@ func (s *Store) UpdateTransaction(spaceID, id string, updated Transaction, scope
 func (s *spaceStore) updateTransaction(id string, updated Transaction, scope string) (Transaction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return Transaction{}, ErrNotFound
+	}
 	existing, oldYear, idx, oldSlice, err := s.findTransactionLocked(id)
 	if err != nil {
 		return Transaction{}, err
@@ -473,16 +514,16 @@ func (s *spaceStore) updateTransaction(id string, updated Transaction, scope str
 		}
 		return updated, nil
 	}
-	oldSlice = slices.Delete(oldSlice, idx, idx+1)
-	if err := s.saveYearLocked(oldYear, oldSlice); err != nil {
-		return Transaction{}, err
-	}
 	newSlice, err := s.loadYearLocked(newYear)
 	if err != nil {
 		return Transaction{}, err
 	}
 	newSlice = append(newSlice, updated)
 	if err := s.saveYearLocked(newYear, newSlice); err != nil {
+		return Transaction{}, err
+	}
+	oldSlice = slices.Delete(oldSlice, idx, idx+1)
+	if err := s.saveYearLocked(oldYear, oldSlice); err != nil {
 		return Transaction{}, err
 	}
 	return updated, nil
@@ -499,6 +540,9 @@ func (s *Store) DeleteTransaction(spaceID, id string) error {
 func (s *spaceStore) deleteTransaction(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return ErrNotFound
+	}
 	existing, year, idx, txs, err := s.findTransactionLocked(id)
 	if err != nil {
 		return err
@@ -522,6 +566,9 @@ func (s *Store) BulkUpdateCategory(spaceID string, ids []string, category string
 func (s *spaceStore) bulkUpdateCategory(ids []string, category string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return 0, ErrNotFound
+	}
 	category = strings.TrimSpace(category)
 	if category == "" {
 		return 0, fmt.Errorf("%w: category is required", ErrInvalid)
@@ -568,6 +615,9 @@ func (s *Store) BulkDeleteTransactions(spaceID string, ids []string) (int, error
 func (s *spaceStore) bulkDeleteTransactions(ids []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return 0, ErrNotFound
+	}
 	idSet := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		idSet[id] = true
@@ -613,13 +663,27 @@ func (s *Store) AddAttachment(spaceID, txID, filename, mimeType string, r io.Rea
 func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader) (Attachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return Attachment{}, ErrNotFound
+	}
 	tx, year, idx, txs, err := s.findTransactionLocked(txID)
 	if err != nil {
 		return Attachment{}, err
 	}
-	ext, ok := allowedAttachmentExt(mimeType, filename)
+	ext, canonicalMime, ok := allowedAttachmentExt(mimeType, filename)
 	if !ok {
 		return Attachment{}, fmt.Errorf("%w: unsupported attachment type %q", ErrInvalid, mimeType)
+	}
+	var head [512]byte
+	hn, readErr := io.ReadFull(r, head[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return Attachment{}, readErr
+	}
+	if hn == 0 {
+		return Attachment{}, fmt.Errorf("%w: empty attachment", ErrInvalid)
+	}
+	if !contentMatchesAttachmentExt(head[:hn], ext) {
+		return Attachment{}, fmt.Errorf("%w: attachment content does not match %s", ErrInvalid, canonicalMime)
 	}
 	attID := uuid.New().String()
 	storedName := attID + ext
@@ -632,21 +696,29 @@ func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader)
 	if err != nil {
 		return Attachment{}, err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(r, MaxAttachmentPDFBytes+1))
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil {
-		root.Remove(storedName)
-		return Attachment{}, cmp.Or(copyErr, closeErr)
+	var written int64
+	wn, writeErr := f.Write(head[:hn])
+	written += int64(wn)
+	var copyErr error
+	if writeErr == nil {
+		var cn int64
+		cn, copyErr = io.Copy(f, io.LimitReader(r, MaxAttachmentPDFBytes+1-written))
+		written += cn
 	}
-	if n > MaxAttachmentPDFBytes {
+	closeErr := f.Close()
+	if writeErr != nil || copyErr != nil || closeErr != nil {
+		root.Remove(storedName)
+		return Attachment{}, cmp.Or(writeErr, copyErr, closeErr)
+	}
+	if written > MaxAttachmentPDFBytes {
 		root.Remove(storedName)
 		return Attachment{}, fmt.Errorf("%w: attachment exceeds 10 MB limit", ErrInvalid)
 	}
 	att := Attachment{
 		ID:       attID,
 		Filename: sanitizeFilename(filename),
-		MimeType: mimeType,
-		Size:     n,
+		MimeType: canonicalMime,
+		Size:     written,
 		Ext:      ext,
 	}
 	tx.Attachments = append(tx.Attachments, att)
@@ -669,6 +741,9 @@ func (s *Store) DeleteAttachment(spaceID, txID, attID string) error {
 func (s *spaceStore) deleteAttachment(txID, attID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return ErrNotFound
+	}
 	tx, year, idx, txs, err := s.findTransactionLocked(txID)
 	if err != nil {
 		return err
@@ -698,6 +773,9 @@ func (s *Store) OpenAttachment(spaceID, attID string) (*os.File, Attachment, err
 func (s *spaceStore) openAttachment(attID string) (*os.File, Attachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return nil, Attachment{}, ErrNotFound
+	}
 	if _, err := uuid.Parse(attID); err != nil {
 		return nil, Attachment{}, ErrNotFound
 	}
@@ -744,32 +822,57 @@ func (s *spaceStore) removeAttachmentFilesLocked(atts []Attachment) {
 	}
 }
 
-func allowedAttachmentExt(mimeType, filename string) (string, bool) {
+func CanonicalAttachmentMime(ext string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".webp":
+		return "image/webp", true
+	case ".jpg", ".jpeg":
+		return "image/jpeg", true
+	case ".png":
+		return "image/png", true
+	case ".gif":
+		return "image/gif", true
+	case ".pdf":
+		return "application/pdf", true
+	}
+	return "", false
+}
+
+func allowedAttachmentExt(mimeType, filename string) (string, string, bool) {
 	switch strings.ToLower(strings.TrimSpace(mimeType)) {
 	case "image/webp":
-		return ".webp", true
+		return ".webp", "image/webp", true
 	case "image/jpeg", "image/jpg":
-		return ".jpg", true
+		return ".jpg", "image/jpeg", true
 	case "image/png":
-		return ".png", true
+		return ".png", "image/png", true
 	case "image/gif":
-		return ".gif", true
+		return ".gif", "image/gif", true
 	case "application/pdf":
-		return ".pdf", true
+		return ".pdf", "application/pdf", true
 	}
 	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".webp":
-		return ".webp", true
+		return ".webp", "image/webp", true
 	case ".jpg", ".jpeg":
-		return ".jpg", true
+		return ".jpg", "image/jpeg", true
 	case ".png":
-		return ".png", true
+		return ".png", "image/png", true
 	case ".gif":
-		return ".gif", true
+		return ".gif", "image/gif", true
 	case ".pdf":
-		return ".pdf", true
+		return ".pdf", "application/pdf", true
 	}
-	return "", false
+	return "", "", false
+}
+
+func contentMatchesAttachmentExt(sample []byte, ext string) bool {
+	want, ok := CanonicalAttachmentMime(ext)
+	if !ok {
+		return false
+	}
+	detected := http.DetectContentType(sample)
+	return detected == want
 }
 
 func sanitizeFilename(name string) string {

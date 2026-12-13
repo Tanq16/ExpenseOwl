@@ -106,7 +106,13 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 	}
 	u.TOTPSecret = in.Secret
 	u.TOTPLastStep = step
-	a.saveLogged("users.json")
+	if err := a.saveFileLocked("users.json"); err != nil {
+		u.TOTPSecret = ""
+		u.TOTPLastStep = 0
+		a.mu.Unlock()
+		a.failSave(w, "users.json", err)
+		return
+	}
 	name := u.Username
 	a.mu.Unlock()
 
@@ -149,9 +155,16 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 	a.mu.Lock()
 	u = a.users[acc.User.ID]
 	if u != nil {
+		prevSecret, prevStep := u.TOTPSecret, u.TOTPLastStep
 		u.TOTPSecret = ""
 		u.TOTPLastStep = 0
-		a.saveLogged("users.json")
+		if err := a.saveFileLocked("users.json"); err != nil {
+			u.TOTPSecret = prevSecret
+			u.TOTPLastStep = prevStep
+			a.mu.Unlock()
+			a.failSave(w, "users.json", err)
+			return
+		}
 	}
 	a.mu.Unlock()
 

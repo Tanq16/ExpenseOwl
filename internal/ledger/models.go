@@ -12,8 +12,7 @@ const (
 	CycleLabelStart = "start_month"
 	CycleLabelEnd   = "end_month"
 
-	DefaultExpenseCategory = "Uncategorized"
-	DefaultIncomeCategory  = "Other Income"
+	DefaultCategory = "Uncategorized"
 
 	IntervalDaily      = "daily"
 	IntervalCustomDays = "custom_days"
@@ -39,12 +38,11 @@ var (
 )
 
 type Config struct {
-	DefaultCurrency   string          `json:"defaultCurrency"`
-	CycleStartDay     int             `json:"cycleStartDay"`
-	CycleLabel        string          `json:"cycleLabel"`
-	ExpenseCategories []string        `json:"expenseCategories"`
-	IncomeCategories  []string        `json:"incomeCategories"`
-	RecurringRules    []RecurringRule `json:"recurringRules"`
+	DefaultCurrency string          `json:"defaultCurrency"`
+	CycleStartDay   int             `json:"cycleStartDay"`
+	CycleLabel      string          `json:"cycleLabel"`
+	Categories      []string        `json:"categories"`
+	RecurringRules  []RecurringRule `json:"recurringRules"`
 }
 
 type Attachment struct {
@@ -181,9 +179,17 @@ type AnalysisResult struct {
 	Insights            AnalysisInsights    `json:"insights"`
 }
 
+type BulkPatch struct {
+	Type       string   `json:"type,omitempty"`
+	Category   string   `json:"category,omitempty"`
+	AddTags    []string `json:"addTags,omitempty"`
+	RemoveTags []string `json:"removeTags,omitempty"`
+}
+
 type ImportRequest struct {
-	Transactions   []Transaction `json:"transactions"`
-	SkipDuplicates bool          `json:"skipDuplicates"`
+	Transactions      []Transaction `json:"transactions"`
+	SkipDuplicates    bool          `json:"skipDuplicates"`
+	ReplaceCategories bool          `json:"replaceCategories"`
 }
 
 type ImportResult struct {
@@ -192,40 +198,12 @@ type ImportResult struct {
 	Errors   []string `json:"errors,omitempty"`
 }
 
-type ExportBundle struct {
-	Version      int           `json:"version"`
-	ExportedAt   time.Time     `json:"exportedAt"`
-	Config       Config        `json:"config"`
-	Transactions []Transaction `json:"transactions"`
-}
-
 func DefaultConfig() Config {
 	return Config{
 		DefaultCurrency: "USD",
 		CycleStartDay:   1,
 		CycleLabel:      CycleLabelStart,
-		ExpenseCategories: []string{
-			"Food",
-			"Groceries",
-			"Transport",
-			"Housing",
-			"Utilities",
-			"Entertainment",
-			"Healthcare",
-			"Shopping",
-			"Subscriptions",
-			"Travel",
-			"Education",
-			DefaultExpenseCategory,
-		},
-		IncomeCategories: []string{
-			"Salary",
-			"Freelance",
-			"Investments",
-			"Gifts",
-			"Refunds",
-			DefaultIncomeCategory,
-		},
-		RecurringRules: []RecurringRule{},
+		Categories:      []string{DefaultCategory},
+		RecurringRules:  []RecurringRule{},
 	}
 }

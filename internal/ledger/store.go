@@ -180,20 +180,15 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.CycleLabel != CycleLabelStart && cfg.CycleLabel != CycleLabelEnd {
 		cfg.CycleLabel = CycleLabelStart
 	}
-	cfg.ExpenseCategories = normalizeCategories(cfg.ExpenseCategories, DefaultExpenseCategory)
-	cfg.IncomeCategories = normalizeCategories(cfg.IncomeCategories, DefaultIncomeCategory)
+	cfg.Categories = normalizeCategories(cfg.Categories)
 	if cfg.RecurringRules == nil {
 		cfg.RecurringRules = []RecurringRule{}
 	}
 	return cfg
 }
 
-func normalizeCategories(cats []string, catchAll string) []string {
-	out := normalizeTags(cats)
-	if !slices.ContainsFunc(out, func(c string) bool { return strings.EqualFold(c, catchAll) }) {
-		out = append(out, catchAll)
-	}
-	return out
+func normalizeCategories(cats []string) []string {
+	return normalizeTags(append([]string{DefaultCategory}, cats...))
 }
 
 func normalizeTags(tags []string) []string {
@@ -236,13 +231,7 @@ func validateEntryFields(name, typ *string, amount *float64, currency, category 
 		*currency = code
 	}
 	*category = strings.TrimSpace(*category)
-	if *category == "" {
-		if *typ == TypeIncome {
-			*category = DefaultIncomeCategory
-		} else {
-			*category = DefaultExpenseCategory
-		}
-	}
+	*category = cmp.Or(*category, DefaultCategory)
 	*tags = normalizeTags(*tags)
 	*notes = strings.TrimSpace(*notes)
 	return nil
@@ -277,8 +266,7 @@ func (s *Store) GetConfig(spaceID string) (Config, error) {
 }
 
 func cloneConfig(c Config) Config {
-	c.ExpenseCategories = slices.Clone(c.ExpenseCategories)
-	c.IncomeCategories = slices.Clone(c.IncomeCategories)
+	c.Categories = slices.Clone(c.Categories)
 	rules := make([]RecurringRule, len(c.RecurringRules))
 	for i, r := range c.RecurringRules {
 		r.Tags = slices.Clone(r.Tags)
@@ -312,8 +300,7 @@ func (s *spaceStore) updateConfig(next Config) (Config, error) {
 		return Config{}, fmt.Errorf("%w: invalid currency", ErrInvalid)
 	}
 	next.DefaultCurrency = strings.ToUpper(strings.TrimSpace(next.DefaultCurrency))
-	next.ExpenseCategories = normalizeCategories(next.ExpenseCategories, DefaultExpenseCategory)
-	next.IncomeCategories = normalizeCategories(next.IncomeCategories, DefaultIncomeCategory)
+	next.Categories = normalizeCategories(next.Categories)
 	next.RecurringRules = cloneConfig(s.cfg).RecurringRules
 	if err := s.saveConfigValueLocked(next); err != nil {
 		return Config{}, err
@@ -552,23 +539,28 @@ func (s *spaceStore) deleteTransaction(id string) error {
 	return nil
 }
 
-func (s *Store) BulkUpdateCategory(spaceID string, ids []string, category string) (int, error) {
+func (s *Store) BulkUpdateTransactions(spaceID string, ids []string, patch BulkPatch) (int, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return 0, err
 	}
-	return sp.bulkUpdateCategory(ids, category)
+	return sp.bulkUpdateTransactions(ids, patch)
 }
 
-func (s *spaceStore) bulkUpdateCategory(ids []string, category string) (int, error) {
+func (s *spaceStore) bulkUpdateTransactions(ids []string, patch BulkPatch) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
 		return 0, ErrNotFound
 	}
-	category = strings.TrimSpace(category)
-	if category == "" {
-		return 0, fmt.Errorf("%w: category is required", ErrInvalid)
+	if patch.Type != "" && patch.Type != TypeExpense && patch.Type != TypeIncome {
+		return 0, fmt.Errorf("%w: type must be expense or income", ErrInvalid)
+	}
+	patch.Category = strings.TrimSpace(patch.Category)
+	patch.AddTags = normalizeTags(patch.AddTags)
+	patch.RemoveTags = normalizeTags(patch.RemoveTags)
+	if patch.Type == "" && patch.Category == "" && len(patch.AddTags) == 0 && len(patch.RemoveTags) == 0 {
+		return 0, fmt.Errorf("%w: nothing to update", ErrInvalid)
 	}
 	idSet := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -586,11 +578,17 @@ func (s *spaceStore) bulkUpdateCategory(ids []string, category string) (int, err
 		}
 		changed := false
 		for i := range txs {
-			if idSet[txs[i].ID] {
-				txs[i].Category = category
-				changed = true
-				updated++
+			if !idSet[txs[i].ID] {
+				continue
 			}
+			tx := &txs[i]
+			tx.Type = cmp.Or(patch.Type, tx.Type)
+			tx.Category = cmp.Or(patch.Category, tx.Category)
+			tx.Tags = slices.DeleteFunc(normalizeTags(append(tx.Tags, patch.AddTags...)), func(t string) bool {
+				return slices.ContainsFunc(patch.RemoveTags, func(r string) bool { return strings.EqualFold(r, t) })
+			})
+			changed = true
+			updated++
 		}
 		if changed {
 			if err := s.saveYearLocked(y, txs); err != nil {

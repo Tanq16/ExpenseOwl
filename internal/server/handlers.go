@@ -198,16 +198,25 @@ func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleBulkCategory(w http.ResponseWriter, r *http.Request, a auth.Access) {
+func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request, a auth.Access) {
+	tags, err := s.store.ListTags(a.Space)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, tags)
+}
+
+func (s *Server) handleBulkUpdate(w http.ResponseWriter, r *http.Request, a auth.Access) {
 	var payload struct {
-		IDs      []string `json:"ids"`
-		Category string   `json:"category"`
+		IDs   []string         `json:"ids"`
+		Patch ledger.BulkPatch `json:"patch"`
 	}
 	if err := readJSON(w, r, maxJSONBytes, &payload); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	count, err := s.store.BulkUpdateCategory(a.Space, payload.IDs, payload.Category)
+	count, err := s.store.BulkUpdateTransactions(a.Space, payload.IDs, payload.Patch)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -400,16 +409,6 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, a auth.
 	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-export.csv"`)
 	w.WriteHeader(http.StatusOK)
 	w.Write(buf.Bytes())
-}
-
-func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request, a auth.Access) {
-	bundle, err := s.store.ExportJSON(a.Space)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Disposition", `attachment; filename="expenseowl-export.json"`)
-	writeJSON(w, r, http.StatusOK, bundle)
 }
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {

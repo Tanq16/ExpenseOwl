@@ -109,12 +109,13 @@ func (s *Server) Setup() error {
 	s.route("PUT /api/spaces/{space}/config", spaceWrite, s.handleUpdateConfig)
 	s.route("GET /api/spaces/{space}/cycle", spaceRead, s.handleCycle)
 
+	s.route("GET /api/spaces/{space}/tags", spaceRead, s.handleListTags)
 	s.route("GET /api/spaces/{space}/transactions", spaceRead, s.handleListTransactions)
 	s.route("POST /api/spaces/{space}/transactions", spaceWrite, s.handleCreateTransaction)
 	s.route("GET /api/spaces/{space}/transactions/{id}", spaceRead, s.handleGetTransaction)
 	s.route("PUT /api/spaces/{space}/transactions/{id}", spaceWrite, s.handleUpdateTransaction)
 	s.route("DELETE /api/spaces/{space}/transactions/{id}", spaceWrite, s.handleDeleteTransaction)
-	s.route("POST /api/spaces/{space}/transactions/bulk/category", spaceWrite, s.handleBulkCategory)
+	s.route("POST /api/spaces/{space}/transactions/bulk/update", spaceWrite, s.handleBulkUpdate)
 	s.route("POST /api/spaces/{space}/transactions/bulk/delete", spaceWrite, s.handleBulkDelete)
 
 	s.route("POST /api/spaces/{space}/transactions/{id}/attachments", spaceWrite, s.handleUploadAttachment)
@@ -132,7 +133,6 @@ func (s *Server) Setup() error {
 	s.route("GET /api/spaces/{space}/analysis", spaceRead, s.handleAnalysis)
 
 	s.route("GET /api/spaces/{space}/export/csv", spaceRead, s.handleExportCSV)
-	s.route("GET /api/spaces/{space}/export/json", spaceRead, s.handleExportJSON)
 	s.route("GET /api/spaces/{space}/export/backup", spaceRead, s.handleExportBackup)
 	s.route("POST /api/spaces/{space}/import/transactions", spaceWrite, s.handleImportTransactions)
 	s.route("POST /api/spaces/{space}/import/backup", spaceWrite, s.handleImportBackup)

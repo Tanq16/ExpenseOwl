@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -74,12 +75,8 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 	}
 
 	currencyMap := map[string]bool{s.cfg.DefaultCurrency: true}
-	tagMap := map[string]bool{}
 	for _, tx := range all {
 		currencyMap[tx.Currency] = true
-		for _, tg := range tx.Tags {
-			tagMap[tg] = true
-		}
 	}
 
 	activeCurrency := strings.ToUpper(strings.TrimSpace(q.Currency))
@@ -178,12 +175,6 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 	}
 	slices.Sort(availCurrencies)
 
-	availTags := make([]string, 0, len(tagMap))
-	for t := range tagMap {
-		availTags = append(availTags, t)
-	}
-	slices.Sort(availTags)
-
 	return TransactionListResult{
 		Transactions:        out,
 		TotalIncome:         round2(totalIncome),
@@ -191,8 +182,35 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 		NetBalance:          round2(totalIncome - totalExpense),
 		Currency:            activeCurrency,
 		AvailableCurrencies: availCurrencies,
-		AvailableTags:       availTags,
+		AvailableTags:       tagsOf(all),
 	}, nil
+}
+
+func tagsOf(txs []Transaction) []string {
+	set := map[string]bool{}
+	for _, tx := range txs {
+		for _, t := range tx.Tags {
+			set[t] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+func (s *Store) ListTags(spaceID string) ([]string, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.deleted {
+		return nil, ErrNotFound
+	}
+	all, err := sp.loadAllTransactionsLocked()
+	if err != nil {
+		return nil, err
+	}
+	return tagsOf(all), nil
 }
 
 func scoreMultiWordFuzzy(terms []string, tx Transaction) (int, int) {

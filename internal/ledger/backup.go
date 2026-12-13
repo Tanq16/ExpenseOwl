@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,32 +47,6 @@ func (s *Store) ExportCSV(spaceID string, w io.Writer, q TransactionQuery) error
 	}
 	cw.Flush()
 	return cw.Error()
-}
-
-func (s *Store) ExportJSON(spaceID string) (ExportBundle, error) {
-	sp, err := s.space(spaceID)
-	if err != nil {
-		return ExportBundle{}, err
-	}
-	return sp.exportJSON()
-}
-
-func (s *spaceStore) exportJSON() (ExportBundle, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.deleted {
-		return ExportBundle{}, ErrNotFound
-	}
-	all, err := s.loadAllTransactionsLocked()
-	if err != nil {
-		return ExportBundle{}, err
-	}
-	return ExportBundle{
-		Version:      5,
-		ExportedAt:   time.Now().UTC(),
-		Config:       cloneConfig(s.cfg),
-		Transactions: all,
-	}, nil
 }
 
 func (s *Store) ExportBackupZIP(spaceID string, w io.Writer) error {
@@ -186,11 +161,13 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 	}
 
 	var res ImportResult
+	var fileCategories []string
 	for i, tx := range req.Transactions {
 		if err := validateTransaction(&tx, s.cfg); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("row %d: %v", i+1, err))
 			continue
 		}
+		fileCategories = append(fileCategories, tx.Category)
 		k := dupKey(tx)
 		if req.SkipDuplicates && seen[k] {
 			res.Skipped++
@@ -214,6 +191,18 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 		if err := s.saveYearLocked(y, byYear[y]); err != nil {
 			return res, err
 		}
+	}
+
+	nextCfg := cloneConfig(s.cfg)
+	if !req.ReplaceCategories {
+		fileCategories = append(nextCfg.Categories, fileCategories...)
+	}
+	nextCfg.Categories = normalizeCategories(fileCategories)
+	if !slices.Equal(nextCfg.Categories, s.cfg.Categories) {
+		if err := s.saveConfigValueLocked(nextCfg); err != nil {
+			return res, err
+		}
+		s.cfg = nextCfg
 	}
 	return res, nil
 }

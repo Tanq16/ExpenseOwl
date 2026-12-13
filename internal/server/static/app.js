@@ -23,7 +23,9 @@ const state = {
     analysis: {
         period: '6_months',
         category: '',
+        tab: 'categories',
     },
+    settingsTab: 'ledger',
     charts: [],
 };
 
@@ -37,6 +39,11 @@ const userAvatar = (uid, size = 'size-6 text-[11px]') => {
 };
 const spaceUrl = (path) => `/api/spaces/${encodeURIComponent(state.spaceId)}${path}`;
 const noSpaceEmpty = () => `<section class="${ui.cls.panel} p-6">${ui.empty({ icon: 'wallet', title: 'No ledger assigned', hint: 'Ask your admin to add you to a personal or shared account.', fill: false })}</section>`;
+const pinnedPage = (head, body) => `<div class="flex h-full min-h-0 flex-col gap-4">${head}${body}</div>`;
+const scrollBody = (inner, attrs = '', cls = '') => `<div data-scroll="lane" ${attrs} class="-mr-3.5 min-h-0 flex-1 overflow-y-auto ${cls}">${inner}</div>`;
+const titleHead = (title, right = '') => `<div class="flex shrink-0 flex-wrap items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">${title}</h1>${right}</div>`;
+const noSpacePage = (title) => pinnedPage(titleHead(title), scrollBody(noSpaceEmpty()));
+const statTile = (icon, tone, label, value, valueTone = tone) => `<div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile(icon, tone)}<div class="min-w-0"><p class="text-xs text-overlay1">${label}</p><p class="truncate font-display text-lg ${ui.tone.text(valueTone)} tabular-nums sm:text-2xl">${ui.esc(value)}</p></div></div>`;
 
 const api = {
     async req(url, opts = {}) {
@@ -138,6 +145,139 @@ function catTone(cat) {
     return CAT_TONES[h % CAT_TONES.length];
 }
 
+const catOption = (c) => ({ value: c, label: c, dot: catTone(c) });
+const categoryOptions = (keep = '') => [...new Set([...state.config.categories, ...(keep ? [keep] : [])])].map(catOption);
+
+async function saveConfig(patch) {
+    try {
+        state.config = await api.put(spaceUrl('/config'), { ...state.config, ...patch });
+        return true;
+    } catch (err) {
+        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        return false;
+    }
+}
+
+async function createCategory(name) {
+    if (!(await saveConfig({ categories: [...state.config.categories, name] }))) return null;
+    const saved = state.config.categories.find((c) => c.toLowerCase() === name.toLowerCase()) || name;
+    ui.toast(`Added category ${saved}`, { tone: 'green', icon: 'circle-check', timeout: 2000 });
+    return catOption(saved);
+}
+
+const categorySelect = (name, value, extra = {}) => ui.select({ name, value, searchable: true, create: createCategory, options: categoryOptions(value), ...extra });
+
+async function loadSpaceTags() {
+    try {
+        return await api.get(spaceUrl('/tags'));
+    } catch {
+        return [];
+    }
+}
+
+const tagChip = (t) => ui.chip(t, { mono: true, remove: 'tag-remove' }).replace('bg-surface0', 'bg-surface1');
+const tagValues = (host) => [...host.querySelectorAll('[data-action="tag-remove"]')].map((b) => b.dataset.value);
+
+const tagFieldHtml = (name, tags = [], placeholder = 'Add tag and press Enter') => `<div data-tags data-name="${ui.esc(name)}" class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${tags.map(tagChip).join('')}<input name="${ui.esc(name)}-input" data-tag-input autocomplete="off" spellcheck="false" placeholder="${ui.esc(placeholder)}" class="min-w-44 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`;
+
+ui.on('tag-remove', (b) => {
+    const host = b.closest('[data-tags]');
+    b.closest('span').remove();
+    ui.emit(host, tagValues(host));
+});
+
+function tagField(host, source) {
+    const input = host.querySelector('[data-tag-input]');
+    let known = [];
+    let shown = [];
+    let active = -1;
+    let pop = null;
+    Promise.resolve(source).then((t) => { known = [...t]; });
+
+    const has = (t) => tagValues(host).some((v) => v.toLowerCase() === t.toLowerCase());
+    const close = () => {
+        if (pop && ui.popover.current?.el === pop) ui.popover.close();
+        pop = null;
+    };
+    const add = (raw) => {
+        const v = raw.trim();
+        input.value = '';
+        active = -1;
+        close();
+        if (!v || has(v)) return;
+        input.insertAdjacentHTML('beforebegin', tagChip(known.find((k) => k.toLowerCase() === v.toLowerCase()) || v));
+        ui.icons(host);
+        ui.emit(host, tagValues(host));
+    };
+    const suggest = () => {
+        const q = input.value.trim();
+        shown = q ? known.filter((t) => !has(t)).map((t) => ({ t, s: ui.fuzzy(q, t) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 8).map((x) => x.t) : [];
+        active = Math.min(active, shown.length - 1);
+        if (!shown.length) return close();
+        if (!pop?.isConnected) {
+            pop = ui.popover.open(host, '<ul role="listbox" data-scroll="lane" class="-mr-1.5 max-h-72 overflow-y-auto"></ul>', { matchWidth: true, onClose: () => { pop = null; } });
+            pop.addEventListener('pointerdown', (e) => e.preventDefault());
+            pop.addEventListener('click', (e) => {
+                const li = e.target.closest('[data-tag-option]');
+                if (li) add(li.dataset.tagOption);
+            });
+            pop.addEventListener('mousemove', (e) => {
+                const li = e.target.closest('[data-index]');
+                if (li && Number(li.dataset.index) !== active) {
+                    active = Number(li.dataset.index);
+                    suggest();
+                }
+            });
+        }
+        const list = pop.querySelector('ul');
+        list.innerHTML = shown.map((t, i) => `<li role="option" aria-selected="${i === active}" data-index="${i}" data-tag-option="${ui.esc(t)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}"><i data-lucide="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate font-mono">${ui.esc(t)}</span></li>`).join('');
+        ui.icons(list);
+        list.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+
+    input.addEventListener('input', () => {
+        active = -1;
+        suggest();
+    });
+    input.addEventListener('blur', close);
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && shown.length) {
+            e.preventDefault();
+            active = Math.min(shown.length - 1, active + 1);
+            suggest();
+        } else if (e.key === 'ArrowUp' && shown.length) {
+            e.preventDefault();
+            active = Math.max(-1, active - 1);
+            suggest();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            add(active >= 0 && pop ? shown[active] : input.value);
+        }
+    });
+
+    return {
+        values: () => tagValues(host),
+        learn: (tags) => { known = [...new Set([...known, ...tags])]; },
+        clear: () => {
+            input.value = '';
+            host.querySelectorAll('[data-action="tag-remove"]').forEach((b) => b.closest('span').remove());
+        },
+    };
+}
+
+async function confirmDeleteTransaction(tx) {
+    const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This permanently deletes the transaction and its attachments.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
+    if (!ok) return false;
+    try {
+        await api.del(spaceUrl(`/transactions/${tx.id}`));
+    } catch (err) {
+        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        return false;
+    }
+    ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
+    return true;
+}
+
 function destroyCharts() {
     for (const c of state.charts) c.destroy();
     state.charts = [];
@@ -150,6 +290,12 @@ function currencyOptions(codes) {
         const c = byCode.get(code);
         return { value: code, label: c ? `${c.code} (${c.symbol})` : code, hint: c ? c.name : '' };
     });
+}
+
+function currencyPicker(name, data) {
+    const codes = data.availableCurrencies || [];
+    if (codes.length === 1 && codes[0] === data.currency) return '';
+    return ui.select({ name, value: data.currency, pill: true, icon: 'coins', options: currencyOptions(codes) });
 }
 
 function allCurrencyOptions() {
@@ -430,15 +576,12 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
     let currentType = savedTx ? savedTx.type : 'expense';
     let currentCurrency = savedTx ? savedTx.currency : (state.currency || state.config.defaultCurrency);
     let currentDate = savedTx ? isoToLocalYMD(savedTx.date) : todayYMD();
-    let currentTags = savedTx ? [...(savedTx.tags || [])] : [];
     let existingAttachments = savedTx ? [...(savedTx.attachments || [])] : [];
     let pendingFiles = [];
     let editScope = 'single';
     let addMore = false;
 
-    const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
-    const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
-    let currentCategory = savedTx ? savedTx.category : (catList(currentType)[0] || defaultCat(currentType));
+    let currentCategory = savedTx ? savedTx.category : 'Uncategorized';
 
     const renderAttachmentsList = () => {
         const items = [
@@ -460,15 +603,6 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         return items.join('');
     };
 
-    const renderTagsChips = () => currentTags.map((t) => ui.chip(t, { mono: true, remove: 'tx-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('');
-
-    const categoryFieldHtml = () => ui.select({
-        name: 'tx-category',
-        value: currentCategory,
-        searchable: true,
-        options: catList(currentType).map((c) => ({ value: c, label: c, dot: catTone(c) })),
-    });
-
     const m = ui.modal.open({
         title: isEdit ? 'Edit transaction' : 'Add transaction',
         icon: isEdit ? 'pencil' : 'plus',
@@ -481,9 +615,9 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'tx-name', value: savedTx?.name || '', placeholder: 'Coffee, Rent, Salary...', attrs: 'autofocus' }))}</div>
             ${ui.field('Amount', ui.input({ name: 'tx-amount', value: savedTx ? String(savedTx.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
             ${ui.field('Currency', ui.select({ name: 'tx-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
-            ${ui.field('Category', categoryFieldHtml())}
+            ${ui.field('Category', categorySelect('tx-category', currentCategory))}
             ${ui.field('Date', ui.datePicker({ name: 'tx-date', value: currentDate }))}
-            <div class="sm:col-span-2">${ui.field('Tags', `<div data-tx-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${renderTagsChips()}<input name="tx-tag-input" data-tx-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
+            <div class="sm:col-span-2">${ui.field('Tags', tagFieldHtml('tx-tags', savedTx?.tags || []), { group: true })}</div>
             <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'tx-notes', value: savedTx?.notes || '', placeholder: 'Optional notes or receipt details', rows: 3 }))}</div>
             <div class="sm:col-span-2 flex flex-col gap-2">
                 <span class="${ui.cls.label} px-1">Attachments</span>
@@ -510,37 +644,12 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         ui.icons(attHost);
     };
 
-    const tagInput = m.el.querySelector('[data-tx-tag-input]');
-    tagInput.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        const v = tagInput.value.trim();
-        if (!v || currentTags.some((t) => t.toLowerCase() === v.toLowerCase())) {
-            tagInput.value = '';
-            return;
-        }
-        currentTags.push(v);
-        tagInput.insertAdjacentHTML('beforebegin', ui.chip(v, { mono: true, remove: 'tx-tag-remove' }).replace('bg-surface0', 'bg-surface1'));
-        tagInput.value = '';
-        ui.icons(m.el.querySelector('[data-tx-tags]'));
-    });
-
-    ui.on('tx-tag-remove', (b) => {
-        const val = b.dataset.value;
-        currentTags = currentTags.filter((t) => t !== val);
-        b.closest('span').remove();
-    });
+    const tags = tagField(m.el.querySelector('[data-tags]'), loadSpaceTags());
 
     m.el.addEventListener('ui-change', async (e) => {
         const { name, value } = e.detail;
         if (name === 'tx-type') {
             currentType = value;
-            const cats = catList(currentType);
-            if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
-            const sel = m.el.querySelector('[data-ui="select"][data-name="tx-category"]');
-            const field = sel.parentElement;
-            sel.outerHTML = categoryFieldHtml();
-            ui.icons(field);
         } else if (name === 'tx-currency') {
             currentCurrency = value;
         } else if (name === 'tx-category') {
@@ -641,8 +750,8 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             name: nameVal,
             amount: amtVal,
             currency: currentCurrency,
-            category: currentCategory || defaultCat(currentType),
-            tags: currentTags,
+            category: currentCategory,
+            tags: tags.values(),
             notes: notesEl.value.trim(),
             date: buildTxTimestamp(currentDate),
         };
@@ -657,6 +766,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 m.close();
             } else {
                 const created = await api.post(spaceUrl('/transactions'), payload);
+                tags.learn(created.tags || []);
                 savedTx = created;
                 isEdit = true;
                 dirtyOnClose = true;
@@ -675,10 +785,9 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                     nameEl.value = '';
                     amtEl.value = '';
                     notesEl.value = '';
-                    currentTags = [];
+                    tags.clear();
                     existingAttachments = [];
                     pendingFiles = [];
-                    m.el.querySelectorAll('[data-tx-tags] > span').forEach((s) => s.remove());
                     refreshAtts();
                     nameEl.focus();
                 } else {
@@ -733,12 +842,7 @@ function openTransactionDetail(tx) {
         }
         if (e.target.closest('[data-det-delete]')) {
             m.close();
-            const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This removes the transaction and any attached files.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
-            if (ok) {
-                await api.del(spaceUrl(`/transactions/${tx.id}`));
-                ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
-                app.refresh();
-            }
+            if (await confirmDeleteTransaction(tx)) app.refresh();
         }
     });
 }
@@ -751,18 +855,8 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
     let currentInterval = rule ? rule.interval : 'monthly';
     let currentStart = isResume ? todayYMD() : (rule ? rule.startDate : todayYMD());
     let currentEnd = rule?.endDate || '';
-    let currentTags = rule ? [...(rule.tags || [])] : [];
     let editScope = 'future';
-    const catList = (type) => type === 'income' ? state.config.incomeCategories : state.config.expenseCategories;
-    const defaultCat = (type) => type === 'income' ? 'Other Income' : 'Uncategorized';
-    let currentCategory = rule ? rule.category : (catList(currentType)[0] || defaultCat(currentType));
-
-    const catField = () => ui.select({
-        name: 'rec-category',
-        value: currentCategory,
-        searchable: true,
-        options: catList(currentType).map((c) => ({ value: c, label: c, dot: catTone(c) })),
-    });
+    let currentCategory = rule ? rule.category : 'Uncategorized';
 
     const m = ui.modal.open({
         title: isResume ? 'Resume recurring rule' : isEdit ? 'Edit recurring rule' : 'New recurring rule',
@@ -773,7 +867,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             <div class="sm:col-span-2">${ui.field('Name', ui.input({ name: 'rec-name', value: rule?.name || '', placeholder: 'Rent, Netflix, Paycheck...', attrs: 'autofocus' }))}</div>
             ${ui.field('Amount', ui.input({ name: 'rec-amount', value: rule ? String(rule.amount) : '', placeholder: '0.00', attrs: 'inputmode="decimal"' }))}
             ${ui.field('Currency', ui.select({ name: 'rec-currency', value: currentCurrency, searchable: true, options: allCurrencyOptions() }))}
-            ${ui.field('Category', catField())}
+            ${ui.field('Category', categorySelect('rec-category', currentCategory))}
             ${ui.field('Interval', ui.select({ name: 'rec-interval', value: currentInterval, options: [
                 { value: 'daily', label: 'Daily' },
                 { value: 'custom_days', label: 'Every N days' },
@@ -785,7 +879,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             <div data-rec-days class="${currentInterval === 'custom_days' ? '' : 'hidden'} sm:col-span-2">${ui.field('Repeat every (days)', ui.number({ name: 'rec-days', value: rule?.intervalDays || 14, min: 1, max: 365, unit: 'days' }))}</div>
             ${ui.field(isResume ? 'New start date' : 'Start date', ui.datePicker({ name: 'rec-start', value: currentStart }))}
             ${ui.field('End date (optional)', ui.datePicker({ name: 'rec-end', value: currentEnd, placeholder: 'Indefinite' }))}
-            <div class="sm:col-span-2">${ui.field('Tags', `<div data-rec-tags class="flex flex-wrap items-center gap-1.5 rounded-2xl bg-surface0 p-1.5 focus-within:ring-2 focus-within:ring-mauve/40">${currentTags.map((t) => ui.chip(t, { mono: true, remove: 'rec-tag-remove' }).replace('bg-surface0', 'bg-surface1')).join('')}<input name="rec-tag-input" data-rec-tag-input placeholder="Add tag and press Enter" class="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm text-text placeholder:text-overlay0 outline-none pointer-coarse:text-[16px]"></div>`, { group: true })}</div>
+            <div class="sm:col-span-2">${ui.field('Tags', tagFieldHtml('rec-tags', rule?.tags || []), { group: true })}</div>
             <div class="sm:col-span-2">${ui.field('Notes', ui.textarea({ name: 'rec-notes', value: rule?.notes || '', placeholder: 'Optional notes', rows: 2 }))}</div>
             ${isEdit ? `<div class="sm:col-span-2">${ui.field('Apply changes to', ui.choices({ name: 'rec-scope', value: editScope, options: [
                 { value: 'future', label: 'Future transactions only', hint: 'Past transactions keep their values and dates' },
@@ -796,33 +890,12 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
     });
 
     const form = m.el.querySelector('#rec-form');
-    const tagInput = m.el.querySelector('[data-rec-tag-input]');
-    tagInput.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        const v = tagInput.value.trim();
-        if (!v || currentTags.some((t) => t.toLowerCase() === v.toLowerCase())) { tagInput.value = ''; return; }
-        currentTags.push(v);
-        tagInput.insertAdjacentHTML('beforebegin', ui.chip(v, { mono: true, remove: 'rec-tag-remove' }).replace('bg-surface0', 'bg-surface1'));
-        tagInput.value = '';
-        ui.icons(m.el.querySelector('[data-rec-tags]'));
-    });
-    ui.on('rec-tag-remove', (b) => {
-        currentTags = currentTags.filter((t) => t !== b.dataset.value);
-        b.closest('span').remove();
-    });
+    const tags = tagField(m.el.querySelector('[data-tags]'), loadSpaceTags());
 
     m.el.addEventListener('ui-change', (e) => {
         const { name, value } = e.detail;
-        if (name === 'rec-type') {
-            currentType = value;
-            const cats = catList(currentType);
-            if (!cats.includes(currentCategory)) currentCategory = cats[0] || defaultCat(currentType);
-            const sel = m.el.querySelector('[data-ui="select"][data-name="rec-category"]');
-            const field = sel.parentElement;
-            sel.outerHTML = catField();
-            ui.icons(field);
-        } else if (name === 'rec-currency') currentCurrency = value;
+        if (name === 'rec-type') currentType = value;
+        else if (name === 'rec-currency') currentCurrency = value;
         else if (name === 'rec-category') currentCategory = value;
         else if (name === 'rec-interval') {
             currentInterval = value;
@@ -850,8 +923,8 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             type: currentType,
             amount: amtVal,
             currency: currentCurrency,
-            category: currentCategory || defaultCat(currentType),
-            tags: currentTags,
+            category: currentCategory,
+            tags: tags.values(),
             notes: notesEl.value.trim(),
             startDate: currentStart,
             endDate: currentEnd,
@@ -883,14 +956,14 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
 function openImportModal() {
     let parsedHeaders = [];
     let parsedRows = [];
-    let jsonTransactions = null;
-    let preset = 'expenseowl';
+    let preset = 'v4';
     let skipDuplicates = true;
+    let replaceCategories = false;
     let mapping = { date: '', name: '', amount: '', type: '', category: '', currency: '', tags: '', notes: '' };
 
     const PRESETS = {
-        expenseowl: { label: 'ExpenseOwl CSV', map: { date: 'date', name: 'name', amount: 'amount', type: 'type', category: 'category', currency: 'currency', tags: 'tags', notes: 'notes' } },
-        actual: { label: 'Actual Budget', map: { date: 'Date', name: 'Payee', amount: 'Amount', type: '', category: 'Category', currency: '', tags: '', notes: 'Notes' } },
+        v4: { label: 'ExpenseOwl v4', signed: true, map: { date: 'Date', name: 'Name', amount: 'Amount', type: '', category: 'Category', currency: 'Currency', tags: 'Tags', notes: '' } },
+        actual: { label: 'Actual Budget', signed: true, map: { date: 'Date', name: 'Payee', amount: 'Amount', type: '', category: 'Category', currency: '', tags: '', notes: 'Notes' } },
         firefly: { label: 'Firefly III', map: { date: 'date', name: 'description', amount: 'amount', type: 'type', category: 'category_name', currency: 'currency_code', tags: 'tags', notes: 'notes' } },
         ynab: { label: 'YNAB', map: { date: 'Date', name: 'Payee', amount: 'Outflow', type: '', category: 'Category', currency: '', tags: '', notes: 'Memo' } },
         mint: { label: 'Mint', map: { date: 'Date', name: 'Description', amount: 'Amount', type: 'Transaction Type', category: 'Category', currency: '', tags: 'Labels', notes: 'Notes' } },
@@ -918,7 +991,6 @@ function openImportModal() {
     };
 
     const buildMappedTransactions = () => {
-        if (jsonTransactions) return jsonTransactions;
         const idx = (col) => (col ? parsedHeaders.indexOf(col) : -1);
         const iDate = idx(mapping.date);
         const iName = idx(mapping.name);
@@ -942,7 +1014,7 @@ function openImportModal() {
                 }
             }
             if (!rawType && rawAmt.startsWith('+')) isIncome = true;
-            if (preset === 'actual' && !rawAmt.startsWith('-') && parseAmount(rawAmt) > 0) isIncome = true;
+            if (PRESETS[preset].signed && !rawAmt.startsWith('-') && parseAmount(rawAmt) > 0) isIncome = true;
             const amount = parseAmount(rawAmt);
             const tagsRaw = iTags >= 0 ? String(row[iTags] || '') : '';
             return {
@@ -958,14 +1030,14 @@ function openImportModal() {
         });
     };
 
-    const validRows = () => (jsonTransactions || buildMappedTransactions().filter((t) => t.date && Number.isFinite(t.amount) && t.amount > 0));
+    const validRows = () => buildMappedTransactions().filter((t) => t.date && Number.isFinite(t.amount) && t.amount > 0);
 
     const m = ui.modal.open({
         title: 'Guided import',
         icon: 'file-up',
         size: 'lg',
         body: `<div class="flex flex-col gap-4 pt-1">
-            ${ui.dropZone({ name: 'imp-file', title: 'Drop a CSV or JSON export', hint: 'Supports ExpenseOwl, Actual Budget, Firefly III, YNAB, Mint, or custom CSV', accept: '.csv,.json' })}
+            ${ui.dropZone({ name: 'imp-file', title: 'Drop a CSV export', hint: 'Supports ExpenseOwl v4, Actual Budget, Firefly III, YNAB, Mint, or custom CSV', accept: '.csv' })}
             <div data-imp-config class="hidden flex-col gap-4"></div>
         </div>`,
         footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', disabled: true, attrs: 'data-imp-go' })}`,
@@ -977,19 +1049,14 @@ function openImportModal() {
     const renderConfig = () => {
         cfgHost.classList.remove('hidden');
         cfgHost.classList.add('flex');
-        if (jsonTransactions) {
-            goBtn.disabled = jsonTransactions.length === 0;
-            cfgHost.innerHTML = `
-                ${ui.banner({ tone: 'green', icon: 'file-check', title: `JSON export ready (${jsonTransactions.length} transactions)`, body: 'Records will be validated against your currency catalog and saved.' })}
-                ${ui.switch({ name: 'imp-skip', label: 'Skip duplicate transactions', hint: 'Matches date, type, amount, currency, and name', checked: skipDuplicates })}`;
-            ui.icons(cfgHost);
-            return;
-        }
         const colOpts = [{ value: '', label: 'None' }, ...parsedHeaders.map((h) => ({ value: h, label: h }))];
         const valid = validRows();
         const badDates = buildMappedTransactions().filter((t) => !t.date).length;
         const preview = valid.slice(0, 8);
         goBtn.disabled = preview.length === 0;
+        const known = new Set(state.config.categories.map((c) => c.toLowerCase()));
+        const fileCats = [...new Map(valid.map((t) => t.category || 'Uncategorized').map((c) => [c.toLowerCase(), c])).values()];
+        const newCats = fileCats.filter((c) => !known.has(c.toLowerCase()));
         const fields = [
             ['date', 'Date'],
             ['name', 'Name / Payee'],
@@ -1002,19 +1069,24 @@ function openImportModal() {
         ];
         cfgHost.innerHTML = `
             <div class="grid gap-3 sm:grid-cols-2">
-                ${ui.field('Preset', ui.select({ name: 'imp-preset', value: preset, options: Object.entries(PRESETS).map(([k, v]) => ({ value: k, label: v.label })) }))}
-                <div class="flex items-end">${ui.switch({ name: 'imp-skip', label: 'Skip duplicates', checked: skipDuplicates })}</div>
+                <div class="sm:col-span-2">${ui.field('Preset', ui.select({ name: 'imp-preset', value: preset, options: Object.entries(PRESETS).map(([k, v]) => ({ value: k, label: v.label })) }))}</div>
+                ${ui.switch({ name: 'imp-skip', label: 'Skip duplicates', checked: skipDuplicates })}
+                ${ui.switch({ name: 'imp-replace-cats', label: 'Replace existing categories', hint: 'Keep only Uncategorized and the categories in this file', checked: replaceCategories })}
             </div>
             <div class="grid gap-3 sm:grid-cols-4">
                 ${fields.map(([k, label]) => ui.field(label, ui.select({ name: `imp-map-${k}`, value: mapping[k], options: colOpts }))).join('')}
             </div>
+            ${fileCats.length ? `<section class="flex flex-col gap-2">
+                <p class="${ui.cls.label} px-1">Categories in file (${newCats.length} new)</p>
+                <div class="flex flex-wrap gap-1.5">${fileCats.map((c) => ui.chip(c, { tone: catTone(c), icon: known.has(c.toLowerCase()) ? '' : 'plus' })).join('')}</div>
+            </section>` : ''}
             <section class="flex flex-col gap-2">
                 <p class="${ui.cls.label} px-1">Preview (${valid.length} valid rows)</p>
                 ${badDates ? ui.banner({ tone: 'peach', icon: 'calendar-x', title: `${badDates} row${badDates === 1 ? '' : 's'} skipped for an unreadable date`, body: 'Dates are read as YYYY-MM-DD, DD.MM.YYYY, or a format the browser parses, such as MM/DD/YYYY.' }) : ''}
                 <div class="max-h-56 overflow-auto rounded-2xl bg-base p-2" data-scroll="lane">
                     <table class="w-full border-separate border-spacing-0 text-xs">
                         <thead class="sticky top-0 bg-base text-left text-overlay1"><tr><th class="px-2 pb-2">Date</th><th class="px-2 pb-2">Name</th><th class="px-2 pb-2">Category</th><th class="px-2 pb-2 text-right">Amount</th></tr></thead>
-                        <tbody>${preview.map((t) => `<tr class="hover:bg-surface0/50"><td class="px-2 py-1.5 font-mono text-overlay1">${fmtLocalDate(t.date)}</td><td class="px-2 py-1.5 text-text">${ui.esc(t.name)}</td><td class="px-2 py-1.5">${ui.esc(t.category || (t.type === 'income' ? 'Other Income' : 'Uncategorized'))}</td><td class="px-2 py-1.5 text-right font-mono tabular-nums ${t.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(t.amount, t.currency))}</td></tr>`).join('')}</tbody>
+                        <tbody>${preview.map((t) => `<tr class="hover:bg-surface0/50"><td class="px-2 py-1.5 font-mono text-overlay1">${fmtLocalDate(t.date)}</td><td class="px-2 py-1.5 text-text">${ui.esc(t.name)}</td><td class="px-2 py-1.5">${ui.esc(t.category || 'Uncategorized')}</td><td class="px-2 py-1.5 text-right font-mono tabular-nums ${t.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(t.amount, t.currency))}</td></tr>`).join('')}</tbody>
                     </table>
                 </div>
             </section>`;
@@ -1026,35 +1098,23 @@ function openImportModal() {
         if (name === 'imp-file') {
             const file = value[0];
             if (!file) return;
-            const text = await file.text();
-            if (file.name.toLowerCase().endsWith('.json')) {
-                try {
-                    const parsed = JSON.parse(text);
-                    jsonTransactions = Array.isArray(parsed) ? parsed : (parsed.transactions || []);
-                    parsedHeaders = [];
-                    parsedRows = [];
-                    renderConfig();
-                } catch {
-                    ui.toast('Invalid JSON file', { tone: 'red', icon: 'alert-circle' });
-                }
-            } else {
-                const rows = ui.csv.parse(text);
-                if (rows.length < 2) {
-                    ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'alert-circle' });
-                    return;
-                }
-                jsonTransactions = null;
-                parsedHeaders = rows[0].map((h) => h.trim());
-                parsedRows = rows.slice(1);
-                autoMap(preset);
-                renderConfig();
+            const rows = ui.csv.parse(await file.text());
+            if (rows.length < 2) {
+                ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'alert-circle' });
+                return;
             }
+            parsedHeaders = rows[0].map((h) => h.trim());
+            parsedRows = rows.slice(1);
+            autoMap(preset);
+            renderConfig();
         } else if (name === 'imp-preset') {
             preset = value;
             autoMap(preset);
             renderConfig();
         } else if (name === 'imp-skip') {
             skipDuplicates = value;
+        } else if (name === 'imp-replace-cats') {
+            replaceCategories = value;
         } else if (name.startsWith('imp-map-')) {
             mapping[name.slice(8)] = value;
             renderConfig();
@@ -1068,7 +1128,8 @@ function openImportModal() {
             if (!transactions.length) return;
             goBtn.disabled = true;
             try {
-                const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates });
+                const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates, replaceCategories });
+                state.config = await api.get(spaceUrl('/config'));
                 m.close();
                 ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { tone: 'green', icon: 'circle-check', timeout: 5000 });
                 app.refresh();
@@ -1085,23 +1146,15 @@ const pages = {
     overview: {
         nav: ['Overview', 'layout-dashboard'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Overview</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center gap-3">
+            if (!state.spaceId) return noSpacePage('Overview');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Overview</h1>
                     <span data-cycle-host class="max-lg:order-last max-lg:w-full"></span>
                     <div class="flex items-center gap-2 lg:ml-auto">
-                        <span data-cur-host></span>
+                        <span data-cur-host class="empty:hidden"></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
-                </div>
-                <div data-overview-body class="flex flex-col gap-4"></div>
-            </div>`;
+                </div>`, scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1119,7 +1172,7 @@ const pages = {
             state.currency = data.currency;
 
             const curHost = el.querySelector('[data-cur-host]');
-            curHost.innerHTML = ui.select({ name: 'ov-currency', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+            curHost.innerHTML = currencyPicker('ov-currency', data);
             ui.icons(curHost);
 
             el.addEventListener('ui-change', (e) => {
@@ -1132,10 +1185,10 @@ const pages = {
             const body = el.querySelector('[data-overview-body]');
             const netTone = data.netBalance >= 0 ? 'green' : 'red';
             const statsHtml = `<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalIncome, data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(data.totalExpense, data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('wallet', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Balance</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(data.netBalance), data.currency))}</p></div></div>
-                <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('receipt-text', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Transactions</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${data.transactions.length}</p></div></div>
+                ${statTile('arrow-down-left', 'green', 'Income', fmtMoney(data.totalIncome, data.currency))}
+                ${statTile('arrow-up-right', 'red', 'Expenses', fmtMoney(data.totalExpense, data.currency))}
+                ${statTile('wallet', netTone, 'Net Balance', fmtMoney(Math.abs(data.netBalance), data.currency))}
+                ${statTile('receipt-text', 'mauve', 'Transactions', data.transactions.length, 'neutral')}
             </div>`;
 
             const expByCat = new Map();
@@ -1147,7 +1200,7 @@ const pages = {
 
             const recent = data.transactions.slice(0, 10);
             const recentHtml = recent.length
-                ? `<ul class="flex flex-col gap-1">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
+                ? `<ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">${recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50">
                     ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
                     <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
@@ -1164,9 +1217,9 @@ const pages = {
                 : ui.empty({ icon: 'receipt-text', title: 'No transactions in this cycle', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
 
             const breakdownHtml = catEntries.length
-                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr]">
-                    <div class="relative mx-auto h-52 w-52"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
-                    <ul class="flex flex-col gap-1">${catEntries.map(([cat, total]) => {
+                ? `<div class="grid items-center gap-6 md:grid-cols-[220px_1fr] lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-1 lg:items-stretch">
+                    <div class="relative mx-auto size-52 lg:size-full lg:min-h-0"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>
+                    <ul data-scroll="lane" class="-mr-3.5 flex flex-col gap-1 lg:min-h-0 lg:overflow-y-auto">${catEntries.map(([cat, total]) => {
                         const pct = data.totalExpense > 0 ? (total / data.totalExpense) * 100 : 0;
                         const tone = catTone(cat);
                         return `<li><button type="button" data-ov-cat="${ui.esc(cat)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50">
@@ -1180,12 +1233,12 @@ const pages = {
                 : ui.empty({ icon: 'pie-chart', title: 'No expenses to chart', hint: 'Expense categories will appear here once recorded.', fill: false });
 
             body.innerHTML = `${statsHtml}
-                <div class="grid items-start gap-4 lg:grid-cols-12">
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7">
+                <div class="grid items-start gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-12 lg:grid-rows-1 lg:items-stretch">
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7 lg:min-h-0">
                         <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Expense Breakdown</h2><span class="text-xs text-overlay1">${ui.esc(data.currency)}</span></header>
                         ${breakdownHtml}
                     </section>
-                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5">
+                    <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
                         <header class="flex items-center justify-between gap-2"><h2 class="font-display text-[16px] font-medium text-text">Recent Activity</h2><a href="#/transactions" class="text-xs font-medium text-blue hover:underline">View all</a></header>
                         ${recentHtml}
                     </section>
@@ -1249,27 +1302,19 @@ const pages = {
         nav: ['Transactions', 'receipt-text'],
         away: null,
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Transactions</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div class="flex h-full min-h-0 flex-col gap-4">
-                <div class="flex shrink-0 flex-wrap items-center gap-3">
+            if (!state.spaceId) return noSpacePage('Transactions');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center gap-3">
                     <h1 class="font-display text-2xl text-text max-lg:mr-auto">Transactions</h1>
                     <span data-tx-cycle class="max-lg:order-last max-lg:w-full"></span>
                     <div class="flex items-center gap-2 lg:ml-auto">
-                        <span data-tx-cur></span>
+                        <span data-tx-cur class="empty:hidden"></span>
                         ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}
                     </div>
-                </div>
-                <section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
-                    <div data-tx-toolbar class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 pb-3"></div>
+                </div>`, `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
+                    <div data-tx-toolbar class="flex shrink-0 items-center gap-2 px-4 pt-4 pb-3 sm:flex-wrap"></div>
                     <div data-tx-bulk class="hidden shrink-0 items-center gap-2 px-4 pb-3"></div>
                     <div data-tx-table-host class="relative flex min-h-0 flex-1 flex-col px-2 pb-2"></div>
-                </section>
-            </div>`;
+                </section>`);
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1289,9 +1334,98 @@ const pages = {
             let lastData = null;
             let searchTimer;
             this.away.signal.addEventListener('abort', () => clearTimeout(searchTimer));
+            let filterUI = null;
             const tb = el.querySelector('[data-tx-toolbar]');
-            tb.innerHTML = `<div class="min-w-56 flex-1" data-tx-search-host>${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div><div class="contents" data-tx-filters></div>`;
+            const badge = (scope) => `<span data-filter-count="${scope}" hidden class="pointer-events-none absolute -top-1.5 -right-1.5 ${ui.cls.count} bg-mauve text-crust ${scope === 'phone' ? 'sm:hidden' : 'max-sm:hidden'}"></span>`;
+            tb.innerHTML = `<div class="min-w-0 flex-1 sm:min-w-56">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search name, category, tags, notes...' })}</div>
+                <span data-tx-inline class="contents"></span>
+                <span class="relative inline-flex">${ui.button('Filter', { icon: 'list-filter', size: 'sm', collapse: true, action: 'tx-filter-open', attrs: 'aria-haspopup="dialog" aria-expanded="false"' })}${badge('phone')}${badge('desk')}</span>
+                ${ui.select({ name: 'tx-sort', value: `${tv.sortBy}:${tv.sortDir}`, pill: true, size: 'sm', collapse: true, icon: 'arrow-down-up', options: [
+                    { value: 'date:desc', label: 'Newest first' },
+                    { value: 'date:asc', label: 'Oldest first' },
+                    { value: 'amount:desc', label: 'Highest amount' },
+                    { value: 'amount:asc', label: 'Lowest amount' },
+                ] })}
+                <span data-tx-clear class="contents"></span>`;
             ui.icons(tb);
+
+            const shared = isSharedSpace();
+            const typeTrack = () => ui.segmented({ name: 'txf-type', value: tv.type, full: true, options: [{ value: 'all', label: 'All' }, { value: 'expense', label: 'Expenses' }, { value: 'income', label: 'Income' }] });
+            const catSelect = (name, extra = {}) => ui.select({ name, value: tv.category, searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...categoryOptions(tv.category)], ...extra });
+            const userSelect = (name, extra = {}) => ui.select({ name, value: tv.user, icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...currentSpace().members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))], ...extra });
+            const tagList = () => [{ value: '', label: 'All tags' }, ...(lastData?.availableTags || []).map((t) => ({ value: t, label: t }))];
+            const filterKeys = { 'tx-cat-filter': 'category', 'tx-user-filter': 'user', 'txf-type': 'type', 'txf-cat': 'category', 'txf-tag': 'tag', 'txf-user': 'user' };
+            const applyFilter = (name, value) => {
+                const key = filterKeys[name];
+                if (!key) return false;
+                tv[key] = value;
+                fetchAndDraw();
+                return true;
+            };
+            const resetFilters = () => {
+                tv.type = 'all';
+                tv.category = '';
+                tv.tag = '';
+                tv.user = '';
+            };
+
+            const sheetBody = () => `<div class="grid gap-4 pt-1">
+                ${ui.field('Type', typeTrack(), { group: true })}
+                ${ui.field('Category', catSelect('txf-cat', { placeholder: 'All categories' }))}
+                ${lastData?.availableTags.length ? ui.field('Tags', ui.select({ name: 'txf-tag', value: tv.tag, searchable: true, icon: 'tag', placeholder: 'All tags', options: tagList() })) : ''}
+                ${shared ? ui.field('Users', userSelect('txf-user', { placeholder: 'All users' })) : ''}
+            </div>`;
+            const openFilterSheet = () => {
+                const m = ui.modal.open({
+                    title: 'Filters',
+                    icon: 'list-filter',
+                    size: 'sm',
+                    body: sheetBody(),
+                    footer: `${ui.button('Clear', { variant: 'ghost', icon: 'x', attrs: 'data-txf-clear' })}${ui.button('Done', { variant: 'primary', attrs: 'data-close' })}`,
+                });
+                m.el.addEventListener('ui-change', (e) => applyFilter(e.detail.name, e.detail.value));
+                m.el.addEventListener('click', (e) => {
+                    if (e.target.closest('[data-close]')) return m.close();
+                    if (!e.target.closest('[data-txf-clear]')) return;
+                    resetFilters();
+                    const body = m.el.querySelector('[data-modal-body]');
+                    body.innerHTML = sheetBody();
+                    ui.icons(body);
+                    fetchAndDraw();
+                });
+            };
+
+            const tagRows = () => {
+                const tags = tagList();
+                if (tags.length === 1) return '<li class="px-3 py-4 text-center text-sm text-overlay1">No tags yet</li>';
+                return tags.map((t) => {
+                    const on = t.value === tv.tag;
+                    return `<li role="option" aria-selected="${on}" data-txf-tag="${ui.esc(t.value)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-surface0 ${on ? 'text-text' : 'text-subtext0'}"><i data-lucide="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate ${t.value ? 'font-mono' : ''}">${ui.esc(t.label)}</span>${on ? '<i data-lucide="check" class="size-4 shrink-0 text-mauve"></i>' : ''}</li>`;
+                }).join('');
+            };
+            const openFilterPop = (anchor) => {
+                anchor.setAttribute('aria-expanded', 'true');
+                const pop = ui.popover.open(anchor, `<div class="flex flex-col gap-3 p-1.5">
+                    ${ui.field('Type', typeTrack(), { group: true })}
+                    <div class="flex flex-col gap-1.5"><span class="${ui.cls.label} px-1">Tags</span><ul role="listbox" data-scroll="lane" class="-mr-1.5 max-h-64 overflow-y-auto">${tagRows()}</ul></div>
+                </div>`, { align: 'end', width: 300, onClose: () => { anchor.setAttribute('aria-expanded', 'false'); filterUI = null; } });
+                filterUI = pop;
+                pop.addEventListener('ui-change', (e) => applyFilter(e.detail.name, e.detail.value));
+                pop.addEventListener('click', (e) => {
+                    const li = e.target.closest('[data-txf-tag]');
+                    if (!li) return;
+                    tv.tag = li.dataset.txfTag;
+                    const list = pop.querySelector('ul');
+                    list.innerHTML = tagRows();
+                    ui.icons(list);
+                    fetchAndDraw();
+                });
+            };
+            ui.on('tx-filter-open', (b) => {
+                if (filterUI?.isConnected) return ui.popover.close();
+                if (matchMedia('(min-width: 40rem)').matches) openFilterPop(b);
+                else openFilterSheet();
+            });
 
             const fetchAndDraw = async () => {
                 renderHeader();
@@ -1316,37 +1450,29 @@ const pages = {
                 tv.items = data.transactions;
 
                 const curHost = el.querySelector('[data-tx-cur]');
-                curHost.innerHTML = ui.select({ name: 'tx-currency-filter', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) });
+                curHost.innerHTML = currencyPicker('tx-currency-filter', data);
                 ui.icons(curHost);
 
-                drawToolbar(data);
+                drawToolbar();
                 drawTable(data);
                 drawBulk();
             };
 
-            const drawToolbar = (data) => {
-                const filters = el.querySelector('[data-tx-filters]');
-                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
-                const hasFilter = tv.type !== 'all' || tv.category || tv.tag || tv.user || tv.search;
-                const sortVal = `${tv.sortBy}:${tv.sortDir}`;
-                const members = currentSpace()?.members || [];
-                filters.innerHTML = `
-                    ${ui.tonePills({ name: 'tx-type-filter', value: tv.type, options: [
-                        { value: 'all', label: 'All' },
-                        { value: 'expense', label: 'Expenses', tone: 'red' },
-                        { value: 'income', label: 'Income', tone: 'green' },
-                    ] })}
-                    ${ui.select({ name: 'tx-cat-filter', value: tv.category, pill: true, size: 'sm', searchable: true, icon: 'folder', placeholder: 'Category', options: [{ value: '', label: 'All categories' }, ...allCats.map((c) => ({ value: c, label: c, dot: catTone(c) }))] })}
-                    ${data.availableTags.length ? ui.select({ name: 'tx-tag-filter', value: tv.tag, pill: true, size: 'sm', searchable: true, icon: 'tag', placeholder: 'Tag', options: [{ value: '', label: 'All tags' }, ...data.availableTags.map((t) => ({ value: t, label: t }))] }) : ''}
-                    ${members.length > 1 ? ui.select({ name: 'tx-user-filter', value: tv.user, pill: true, size: 'sm', icon: 'users', placeholder: 'User', options: [{ value: '', label: 'All users' }, ...members.map((m) => ({ value: m.id, label: m.username, dot: authUI.userTone(m.username) }))] }) : ''}
-                    ${ui.select({ name: 'tx-sort', value: sortVal, pill: true, size: 'sm', icon: 'arrow-down-up', options: [
-                        { value: 'date:desc', label: 'Newest first' },
-                        { value: 'date:asc', label: 'Oldest first' },
-                        { value: 'amount:desc', label: 'Highest amount' },
-                        { value: 'amount:asc', label: 'Lowest amount' },
-                    ] })}
-                    ${hasFilter ? ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' }) : ''}`;
-                ui.icons(filters);
+            const drawToolbar = () => {
+                const inline = el.querySelector('[data-tx-inline]');
+                inline.innerHTML = `<span class="max-sm:hidden">${catSelect('tx-cat-filter', { pill: true, size: 'sm' })}</span>
+                    ${shared ? `<span class="max-sm:hidden">${userSelect('tx-user-filter', { pill: true, size: 'sm' })}</span>` : ''}`;
+                ui.icons(inline);
+                const typeOn = Number(tv.type !== 'all');
+                const counts = { desk: typeOn + Number(Boolean(tv.tag)), phone: typeOn + Number(Boolean(tv.tag)) + Number(Boolean(tv.category)) + Number(Boolean(tv.user)) };
+                for (const [scope, n] of Object.entries(counts)) {
+                    const b = el.querySelector(`[data-filter-count="${scope}"]`);
+                    b.textContent = String(n);
+                    b.hidden = !n;
+                }
+                const clear = el.querySelector('[data-tx-clear]');
+                clear.innerHTML = counts.phone || tv.search ? `<span class="max-sm:hidden">${ui.button('Clear', { variant: 'ghost', size: 'sm', icon: 'x', action: 'tx-clear-filters' })}</span>` : '';
+                ui.icons(clear);
             };
 
             const drawBulk = () => {
@@ -1358,12 +1484,11 @@ const pages = {
                     host.innerHTML = '';
                     return;
                 }
-                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
                 host.classList.remove('hidden');
                 host.classList.add('flex');
                 host.innerHTML = `<div class="flex w-full flex-wrap items-center gap-2 rounded-2xl bg-surface0/50 px-3 py-2">
                     ${ui.chip(`${count} selected`, { tone: 'mauve' })}
-                    ${ui.select({ name: 'bulk-cat', value: '', pill: true, size: 'sm', searchable: true, icon: 'folder-pen', placeholder: 'Set category', options: allCats.map((c) => ({ value: c, label: c, dot: catTone(c) })) })}
+                    ${ui.button('Edit selected', { size: 'sm', icon: 'pencil', action: 'tx-bulk-edit' })}
                     ${ui.button('Delete selected', { variant: 'danger', size: 'sm', icon: 'trash-2', action: 'tx-bulk-delete' })}
                     <span class="ml-auto">${ui.button('Cancel', { variant: 'ghost', size: 'sm', action: 'tx-bulk-clear' })}</span>
                 </div>`;
@@ -1386,11 +1511,11 @@ const pages = {
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-md:hidden">Date</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th} w-10"></th>
+                        <th class="${th}"></th>
                     </tr></thead>
                     <tbody>${data.transactions.map((tx) => {
                         const checked = tv.selected.has(tx.id);
-                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="group transition-colors hover:bg-surface0/50 data-[menu=open]:bg-surface0 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
+                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
                             <td class="px-3 py-2.5">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
                             <td class="px-3 py-2.5">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full text-left">
@@ -1407,7 +1532,7 @@ const pages = {
                             <td class="px-3 py-2.5 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
                             <td class="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
                             <td class="px-3 py-2.5 text-right whitespace-nowrap">${renderAmount(tx)}</td>
-                            <td class="px-1 py-1 text-right"><span class="${ui.cls.reveal}">${ui.iconButton('ellipsis', { tip: 'Actions', size: 'sm', attrs: `data-tx-menu="${ui.esc(tx.id)}"` })}</span></td>
+                            <td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>
                         </tr>`;
                     }).join('')}</tbody>
                 </table></div>
@@ -1422,58 +1547,79 @@ const pages = {
                 ui.icons(host);
             };
 
-            const rowMenuItems = (tx) => [
-                { icon: 'eye', label: 'Details', onSelect: () => openTransactionDetail(tx) },
-                { icon: 'pencil', label: 'Edit', onSelect: () => openTransactionModal({ tx }) },
-                { icon: 'copy', label: 'Duplicate', onSelect: async () => {
-                    await api.post(spaceUrl('/transactions'), { type: tx.type, amount: tx.amount, currency: tx.currency, name: tx.name, category: tx.category, tags: tx.tags, notes: tx.notes, date: buildTxTimestamp(todayYMD()) });
-                    ui.toast('Transaction duplicated', { tone: 'green', icon: 'copy' });
-                    fetchAndDraw();
-                } },
-                '-',
-                { icon: 'trash-2', label: 'Delete', danger: true, onSelect: async () => {
-                    const { ok } = await ui.confirm({ title: `Delete ${tx.name}?`, message: 'This permanently deletes the transaction and its attachments.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
-                    if (ok) {
-                        await api.del(spaceUrl(`/transactions/${tx.id}`));
-                        tv.selected.delete(tx.id);
-                        ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
+            const openBulkEdit = () => {
+                const ids = [...tv.selected];
+                const selectedTags = [...new Set(tv.items.filter((t) => tv.selected.has(t.id)).flatMap((t) => t.tags || []))];
+                const patch = { type: '', category: '', addTags: [], removeTags: [] };
+                const m = ui.modal.open({
+                    title: `Edit ${ids.length} transaction${ids.length === 1 ? '' : 's'}`,
+                    icon: 'pencil',
+                    body: `<form id="bulk-form" novalidate class="grid gap-4 pt-1 sm:grid-cols-2">
+                        <div class="sm:col-span-2">${ui.field('Type', ui.segmented({ name: 'bulk-type', value: '', full: true, options: [{ value: '', label: 'Unchanged' }, { value: 'expense', label: 'Expense', icon: 'arrow-up-right' }, { value: 'income', label: 'Income', icon: 'arrow-down-left' }] }), { group: true })}</div>
+                        <div class="sm:col-span-2">${ui.field('Category', categorySelect('bulk-category', '', { placeholder: 'Unchanged', options: [{ value: '', label: 'Unchanged' }, ...categoryOptions()] }))}</div>
+                        <div class="sm:col-span-2">${ui.field('Add tags', tagFieldHtml('bulk-add-tags'), { group: true })}</div>
+                        <div class="sm:col-span-2">${ui.field('Remove tags', tagFieldHtml('bulk-remove-tags', [], 'Tag to remove'), { group: true })}</div>
+                    </form>`,
+                    footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Apply', { icon: 'check', variant: 'primary', type: 'submit', disabled: true, attrs: 'form="bulk-form" data-bulk-apply' })}`,
+                });
+                const [addHost, removeHost] = m.el.querySelectorAll('[data-tags]');
+                tagField(addHost, loadSpaceTags());
+                tagField(removeHost, selectedTags);
+                const apply = m.el.querySelector('[data-bulk-apply]');
+                m.el.addEventListener('ui-change', (e) => {
+                    const { name, value } = e.detail;
+                    if (name === 'bulk-type') patch.type = value;
+                    else if (name === 'bulk-category') patch.category = value;
+                    else if (name === 'bulk-add-tags') patch.addTags = value;
+                    else if (name === 'bulk-remove-tags') patch.removeTags = value;
+                    apply.disabled = !Object.values(patch).some((v) => v.length);
+                });
+                m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
+                m.el.querySelector('form').addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v.length));
+                    if (!Object.keys(set).length) return;
+                    apply.disabled = true;
+                    try {
+                        const res = await api.post(spaceUrl('/transactions/bulk/update'), { ids, patch: set });
+                        m.close();
+                        tv.selected.clear();
+                        ui.toast(`Updated ${res.updated} transaction${res.updated === 1 ? '' : 's'}`, { tone: 'green', icon: 'circle-check' });
                         fetchAndDraw();
+                    } catch (err) {
+                        apply.disabled = false;
+                        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
                     }
-                } },
-            ];
+                });
+            };
 
-            ui.contextMenu(el, 'tbody [data-tx-row]', (tr) => {
-                const tx = tv.items.find((t) => t.id === tr.dataset.txRow);
-                return tx ? rowMenuItems(tx) : null;
-            }, { signal: this.away.signal });
-
-            el.addEventListener('ui-change', async (e) => {
+            el.addEventListener('ui-change', (e) => {
                 const { name, value } = e.detail;
+                if (applyFilter(name, value)) return;
                 if (name === 'tx-range') { tv.allDates = value === 'all'; fetchAndDraw(); }
                 else if (name === 'tx-currency-filter') { state.currency = value; fetchAndDraw(); }
-                else if (name === 'tx-type-filter') { tv.type = value; fetchAndDraw(); }
-                else if (name === 'tx-cat-filter') { tv.category = value; fetchAndDraw(); }
-                else if (name === 'tx-tag-filter') { tv.tag = value; fetchAndDraw(); }
-                else if (name === 'tx-user-filter') { tv.user = value; fetchAndDraw(); }
                 else if (name === 'tx-sort') { const [by, dir] = value.split(':'); tv.sortBy = by; tv.sortDir = dir; fetchAndDraw(); }
                 else if (name === 'tx-search') {
                     tv.search = value;
                     clearTimeout(searchTimer);
                     searchTimer = setTimeout(() => fetchAndDraw(), 180);
-                } else if (name === 'bulk-cat' && value) {
-                    const ids = [...tv.selected];
-                    await api.post(spaceUrl('/transactions/bulk/category'), { ids, category: value });
-                    tv.selected.clear();
-                    ui.toast(`Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'}`, { tone: 'green', icon: 'circle-check' });
-                    fetchAndDraw();
                 }
             });
 
-            el.addEventListener('click', (e) => {
-                const menuBtn = e.target.closest('[data-tx-menu]');
-                if (menuBtn) {
-                    const tx = tv.items.find((t) => t.id === menuBtn.dataset.txMenu);
-                    if (tx) ui.menu(menuBtn, rowMenuItems(tx));
+            el.addEventListener('click', async (e) => {
+                const editBtn = e.target.closest('[data-tx-edit]');
+                if (editBtn) {
+                    const tx = tv.items.find((t) => t.id === editBtn.dataset.txEdit);
+                    if (tx) openTransactionModal({ tx });
+                    return;
+                }
+                const delBtn = e.target.closest('[data-tx-delete]');
+                if (delBtn) {
+                    const tx = tv.items.find((t) => t.id === delBtn.dataset.txDelete);
+                    if (tx && await confirmDeleteTransaction(tx)) {
+                        tv.selected.delete(tx.id);
+                        fetchAndDraw();
+                    }
                     return;
                 }
                 const openBtn = e.target.closest('[data-tx-open]');
@@ -1502,15 +1648,13 @@ const pages = {
 
             ui.on('tx-filter-cat', (b) => { tv.category = b.dataset.cat; fetchAndDraw(); });
             ui.on('tx-clear-filters', () => {
-                tv.type = 'all';
-                tv.category = '';
-                tv.tag = '';
-                tv.user = '';
+                resetFilters();
                 tv.search = '';
                 const sInput = el.querySelector('[data-name="tx-search"]');
                 if (sInput) sInput.value = '';
                 fetchAndDraw();
             });
+            ui.on('tx-bulk-edit', openBulkEdit);
             ui.on('tx-bulk-clear', () => { tv.selected.clear(); if (lastData) drawTable(lastData); drawBulk(); });
             ui.on('tx-bulk-delete', async () => {
                 const ids = [...tv.selected];
@@ -1531,22 +1675,11 @@ const pages = {
     recurring: {
         nav: ['Recurring', 'repeat'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Recurring</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                    <h1 class="font-display text-2xl text-text">Recurring</h1>
-                    <div class="flex flex-wrap items-center gap-2">
+            if (!state.spaceId) return noSpacePage('Recurring');
+            return pinnedPage(titleHead('Recurring', `<div class="flex flex-wrap items-center gap-2">
                         ${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
                         ${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}
-                    </div>
-                </div>
-                <ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>
-            </div>`;
+                    </div>`), scrollBody('<ul data-rec-list class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></ul>'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1641,14 +1774,8 @@ const pages = {
     analysis: {
         nav: ['Analysis', 'chart-line'],
         render() {
-            if (!state.spaceId) {
-                return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex items-center justify-between gap-3"><h1 class="font-display text-2xl text-text">Analysis</h1></div>
-                    ${noSpaceEmpty()}
-                </div>`;
-            }
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            if (!state.spaceId) return noSpacePage('Analysis');
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-3">
                         <h1 class="font-display text-2xl text-text">Analysis</h1>
                         ${ui.segmented({ name: 'an-period', value: state.analysis.period, ground: true, options: [
@@ -1660,9 +1787,7 @@ const pages = {
                         ] })}
                     </div>
                     <div data-an-filters class="flex flex-wrap items-center gap-2"></div>
-                </div>
-                <div data-an-body class="flex flex-col gap-4"></div>
-            </div>`;
+                </div>`, scrollBody('', 'data-an-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1677,65 +1802,73 @@ const pages = {
                 const data = await api.get(spaceUrl(`/analysis?${params}`));
                 state.currency = data.currency;
 
-                const allCats = [...new Set([...state.config.expenseCategories, ...state.config.incomeCategories])];
                 const fHost = el.querySelector('[data-an-filters]');
                 fHost.innerHTML = `
-                    ${ui.select({ name: 'an-cat', value: state.analysis.category, pill: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...allCats.map((c) => ({ value: c, label: c, dot: catTone(c) }))] })}
-                    ${ui.select({ name: 'an-cur', value: data.currency, pill: true, icon: 'coins', options: currencyOptions(data.availableCurrencies) })}`;
+                    ${ui.select({ name: 'an-cat', value: state.analysis.category, pill: true, searchable: true, icon: 'folder', placeholder: 'All categories', options: [{ value: '', label: 'All categories' }, ...categoryOptions(state.analysis.category)] })}
+                    ${currencyPicker('an-cur', data)}`;
                 ui.icons(fHost);
 
                 const body = el.querySelector('[data-an-body]');
                 const s = data.summary;
                 const netTone = s.netCashflow >= 0 ? 'green' : 'red';
                 const expCats = data.categories.filter((c) => c.type === 'expense');
+                const tab = state.analysis.tab;
+
+                const categoriesHtml = expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
+                    const tone = catTone(c.category);
+                    return `<li class="flex flex-col gap-1.5">
+                        <div class="flex items-center justify-between gap-2 text-sm">
+                            <span class="flex min-w-0 items-center gap-2 text-text">${ui.dot(tone)}<span class="${ui.cls.rowText}">${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
+                            <span class="shrink-0 font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
+                        </div>
+                        ${ui.meter(c.percent, tone)}
+                    </li>`;
+                }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false });
+
+                const insightsHtml = `<div class="flex flex-col gap-5">
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
+                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
+                    </section>
+                    <section class="flex flex-col gap-2">
+                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
+                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
+                            <div class="min-w-0">
+                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
+                            </div>
+                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
+                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
+                    </section>
+                </div>`;
 
                 body.innerHTML = `
                     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-down-left', 'green')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Income</p><p class="truncate font-display text-lg text-green tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalIncome, data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('arrow-up-right', 'red')}<div class="min-w-0"><p class="text-xs text-overlay1">Total Expenses</p><p class="truncate font-display text-lg text-red tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.totalExpense, data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('scale', netTone)}<div class="min-w-0"><p class="text-xs text-overlay1">Net Cashflow</p><p class="truncate font-display text-lg text-${netTone} tabular-nums sm:text-2xl">${ui.esc(fmtMoney(Math.abs(s.netCashflow), data.currency))}</p></div></div>
-                        <div class="flex items-center gap-2.5 rounded-3xl bg-mantle p-3 sm:gap-3 sm:p-4">${ui.tile('piggy-bank', 'mauve')}<div class="min-w-0"><p class="text-xs text-overlay1">Avg Monthly Spend</p><p class="truncate font-display text-lg text-text tabular-nums sm:text-2xl">${ui.esc(fmtMoney(s.avgMonthlySpend, data.currency))}</p></div></div>
+                        ${statTile('arrow-down-left', 'green', 'Total Income', fmtMoney(s.totalIncome, data.currency))}
+                        ${statTile('arrow-up-right', 'red', 'Total Expenses', fmtMoney(s.totalExpense, data.currency))}
+                        ${statTile('scale', netTone, 'Net Cashflow', fmtMoney(Math.abs(s.netCashflow), data.currency))}
+                        ${statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}
                     </div>
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <header class="flex items-center justify-between gap-2">
-                            <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
-                            <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
-                        </header>
-                        ${data.series.length ? '<div class="relative h-72 w-full"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
-                    </section>
-                    <div class="grid items-start gap-4 lg:grid-cols-2">
-                        <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                            <header class="flex items-center justify-between"><h2 class="font-display text-[16px] font-medium text-text">Category Breakdown</h2><span class="text-xs text-overlay1">${expCats.length} expense categories</span></header>
-                            ${expCats.length ? `<ul class="flex flex-col gap-3">${expCats.map((c) => {
-                                const tone = catTone(c.category);
-                                return `<li class="flex flex-col gap-1.5">
-                                    <div class="flex items-center justify-between gap-2 text-sm">
-                                        <span class="flex items-center gap-2 text-text">${ui.dot(tone)}<span>${ui.esc(c.category)}</span><span class="text-xs text-overlay1">(${c.count})</span></span>
-                                        <span class="font-mono text-xs tabular-nums text-subtext1">${ui.esc(fmtMoney(c.total, data.currency))} · ${c.percent.toFixed(1)}%</span>
-                                    </div>
-                                    ${ui.meter(c.percent, tone)}
-                                </li>`;
-                            }).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expense categories yet', fill: false })}
+                    <div class="grid gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-5 lg:grid-rows-1">
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-3 lg:min-h-0">
+                            <header class="flex items-center justify-between gap-2">
+                                <h2 class="font-display text-[16px] font-medium text-text">Income vs. Expense</h2>
+                                <span class="text-xs text-overlay1">${data.startDate ? `${ui.fmtDate(data.startDate)} - ${ui.fmtDate(data.endDate)}` : 'No data'}</span>
+                            </header>
+                            ${data.series.length ? '<div class="relative h-72 w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-an-chart data-cursor="crosshair"></canvas></div>' : ui.empty({ icon: 'chart-line', title: 'No data for this period', fill: false })}
                         </section>
-                        <section class="${ui.cls.panel} flex flex-col gap-5 p-5">
-                            <header><h2 class="font-display text-[16px] font-medium text-text">Insights</h2></header>
-                            <section class="flex flex-col gap-2">
-                                <p class="${ui.cls.label} px-1">Largest Expenses</p>
-                                ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                                    <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
-                                    <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
-                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                            </section>
-                            <section class="flex flex-col gap-2">
-                                <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
-                                ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                                    <div class="min-w-0">
-                                        <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
-                                        <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
-                                    </div>
-                                    <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
-                                </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                            </section>
+                        <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-2 lg:min-h-0">
+                            <header class="flex flex-wrap items-center justify-between gap-2">
+                                ${ui.segmented({ name: 'an-tab', value: tab, options: [{ value: 'categories', label: 'Categories', icon: 'folder' }, { value: 'insights', label: 'Insights', icon: 'lightbulb' }] })}
+                                <span data-an-tab-hint class="text-xs text-overlay1 ${tab === 'categories' ? '' : 'hidden'}">${expCats.length} expense categor${expCats.length === 1 ? 'y' : 'ies'}</span>
+                            </header>
+                            <div data-an-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                                <div data-an-tab="categories" class="${tab === 'categories' ? '' : 'hidden'}">${categoriesHtml}</div>
+                                <div data-an-tab="insights" class="${tab === 'insights' ? '' : 'hidden'}">${insightsHtml}</div>
+                            </div>
                         </section>
                     </div>`;
                 ui.icons(body);
@@ -1782,6 +1915,12 @@ const pages = {
                 if (name === 'an-period') { state.analysis.period = value; draw(); }
                 else if (name === 'an-cat') { state.analysis.category = value; draw(); }
                 else if (name === 'an-cur') { state.currency = value; draw(); }
+                else if (name === 'an-tab') {
+                    state.analysis.tab = value;
+                    el.querySelectorAll('[data-an-tab]').forEach((t) => t.classList.toggle('hidden', t.dataset.anTab !== value));
+                    el.querySelector('[data-an-tab-hint]').classList.toggle('hidden', value !== 'categories');
+                    el.querySelector('[data-an-tab-body]').scrollTop = 0;
+                }
             });
 
             await draw();
@@ -1796,95 +1935,67 @@ const pages = {
             const cfg = state.config;
             const hasSpace = Boolean(state.spaceId && cfg);
             const settingRow = (label, hint, control) => `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
-            const catChips = (list, type, protectedName) => list.map((c) => ui.chip(c, {
-                tone: catTone(c),
-                remove: c.toLowerCase() === protectedName.toLowerCase() ? '' : `cat-del-${type}`,
-            })).join('');
 
-            return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            const tab = hasSpace ? state.settingsTab : 'account';
+            const panel = (title, body) => `<section class="${ui.cls.panel} flex flex-col gap-4 p-5"><h2 class="font-display text-[16px] font-medium text-text">${title}</h2>${body}</section>`;
+            const group = (key, panels) => `<div data-set-tab="${key}" class="grid items-start gap-4 lg:grid-cols-2 ${tab === key ? '' : 'hidden'}">${panels}</div>`;
+
+            const ledger = hasSpace ? group('ledger', `
+                ${panel('General & Billing Cycle', `
+                    ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
+                    ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
+                    ${settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}`)}
+                ${panel('Categories', `
+                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, { tone: catTone(c), remove: c === 'Uncategorized' ? '' : 'cat-del' })).join('')}</div>
+                    <form data-add-cat class="flex gap-2">
+                        <div class="flex-1">${ui.input({ name: 'new-cat', placeholder: 'Add category' })}</div>
+                        ${ui.button('Add', { icon: 'plus', type: 'submit' })}
+                    </form>`)}
+                ${panel('Import & Export', `<div class="flex flex-wrap gap-2">
+                    ${ui.button('Guided Import', { icon: 'file-up', action: 'open-import' })}
+                    ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
+                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}
+                    ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
+                </div>`)}`) : '';
+
+            const account = group('account', `
+                ${authUI.renderPasswordPanel()}
+                ${authUI.renderMFAPanel(state.me)}
+                ${authUI.renderTokensPanel()}
+                ${panel('Appearance', settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() })))}`);
+
+            return pinnedPage(`<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3">
                         <h1 class="font-display text-2xl text-text">Settings</h1>
                         ${state.me ? ui.chip(state.me.username, { icon: 'user-round' }) : ''}
                     </div>
-                    ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                </div>
-                <div class="grid items-start gap-4 lg:grid-cols-2">
-                    ${hasSpace ? `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">General & Billing Cycle</h2>
-                        ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: allCurrencyOptions() }))}
-                        ${settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
-                        ${settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}
-                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Categories</h2>
-                        <section class="flex flex-col gap-2">
-                            <p class="${ui.cls.label} px-1">Expense Categories</p>
-                            <div data-exp-cats class="flex flex-wrap gap-1.5">${catChips(cfg.expenseCategories, 'expense', 'Uncategorized')}</div>
-                            <form data-add-cat="expense" class="flex gap-2">
-                                <div class="flex-1">${ui.input({ name: 'new-exp-cat', placeholder: 'Add expense category' })}</div>
-                                ${ui.button('Add', { icon: 'plus', type: 'submit' })}
-                            </form>
-                        </section>
-                        <section class="flex flex-col gap-2">
-                            <p class="${ui.cls.label} px-1">Income Categories</p>
-                            <div data-inc-cats class="flex flex-wrap gap-1.5">${catChips(cfg.incomeCategories, 'income', 'Other Income')}</div>
-                            <form data-add-cat="income" class="flex gap-2">
-                                <div class="flex-1">${ui.input({ name: 'new-inc-cat', placeholder: 'Add income category' })}</div>
-                                ${ui.button('Add', { icon: 'plus', type: 'submit' })}
-                            </form>
-                        </section>
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Import</h2>
-                        <div class="flex flex-wrap gap-2">
-                            ${ui.button('Guided Import', { icon: 'file-up', variant: 'primary', action: 'open-import' })}
-                        </div>
-                    </section>
-
-                    <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
-                        <h2 class="font-display text-[16px] font-medium text-text">Export & Backup</h2>
-                        <div class="flex flex-wrap gap-2">
-                            ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
-                            ${ui.button('Export JSON', { icon: 'file-json', action: 'exp-json' })}
-                            ${ui.button('Full ZIP Backup', { icon: 'archive', variant: 'primary', action: 'exp-zip' })}
-                            ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
-                        </div>
-                    </section>` : `<section class="${ui.cls.panel} flex flex-col gap-4 p-5 lg:col-span-2">
-                        <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
-                        ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() }))}
-                    </section>`}
-
-                    ${authUI.renderPasswordPanel()}
-                    ${authUI.renderMFAPanel(state.me)}
-                    ${authUI.renderTokensPanel()}
-                </div>
-            </div>`;
+                    <div class="flex items-center gap-2">
+                        ${hasSpace ? ui.segmented({ name: 'set-tab', value: tab, ground: true, options: [{ value: 'ledger', label: 'Ledger', icon: 'wallet' }, { value: 'account', label: 'Account', icon: 'user-round' }] }) : ''}
+                        ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
+                    </div>
+                </div>`, scrollBody(`${ledger}${account}`, 'data-set-body'));
         },
         async mount(el) {
-            const saveConfig = async (patch) => {
-                const next = { ...state.config, ...patch };
-                try {
-                    state.config = await api.put(spaceUrl('/config'), next);
-                    state.currency = state.config.defaultCurrency;
-                    await loadCycle();
-                    ui.toast('Settings saved', { tone: 'green', icon: 'circle-check', timeout: 2000 });
-                } catch (err) {
-                    ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
-                }
+            const saveSettings = async (patch) => {
+                if (!(await saveConfig(patch))) return;
+                state.currency = state.config.defaultCurrency;
+                await loadCycle();
+                ui.toast('Settings saved', { tone: 'green', icon: 'circle-check', timeout: 2000 });
             };
 
             el.addEventListener('ui-change', async (e) => {
                 const { name, value } = e.detail;
-                if (name === 'set-currency') saveConfig({ defaultCurrency: value });
+                if (name === 'set-currency') saveSettings({ defaultCurrency: value });
                 else if (name === 'set-cycle-day') {
                     const d = Number(value);
-                    if (d >= 1 && d <= 31) saveConfig({ cycleStartDay: d });
-                } else if (name === 'set-cycle-label') saveConfig({ cycleLabel: value });
+                    if (d >= 1 && d <= 31) saveSettings({ cycleStartDay: d });
+                } else if (name === 'set-cycle-label') saveSettings({ cycleLabel: value });
                 else if (name === 'set-light') ui.theme.set(value);
+                else if (name === 'set-tab') {
+                    state.settingsTab = value;
+                    el.querySelectorAll('[data-set-tab]').forEach((g) => g.classList.toggle('hidden', g.dataset.setTab !== value));
+                    el.querySelector('[data-set-body]').scrollTop = 0;
+                }
                 else if (name === 'restore-zip') {
                     const file = value[0];
                     if (!file) return;
@@ -1905,30 +2016,20 @@ const pages = {
                 }
             });
 
-            el.querySelectorAll('[data-add-cat]').forEach((form) => {
-                form.addEventListener('submit', async (e) => {
-                    e.preventDefault();
-                    const type = form.dataset.addCat;
-                    const input = form.querySelector('input');
-                    const val = input.value.trim();
-                    if (!val) return;
-                    const key = type === 'income' ? 'incomeCategories' : 'expenseCategories';
-                    await saveConfig({ [key]: [...state.config[key], val] });
-                    app.refresh();
-                });
-            });
-
-            ui.on('cat-del-expense', async (b) => {
-                await saveConfig({ expenseCategories: state.config.expenseCategories.filter((c) => c !== b.dataset.value) });
+            el.querySelector('[data-add-cat]')?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const val = e.target.querySelector('input').value.trim();
+                if (!val) return;
+                await saveSettings({ categories: [...state.config.categories, val] });
                 app.refresh();
             });
-            ui.on('cat-del-income', async (b) => {
-                await saveConfig({ incomeCategories: state.config.incomeCategories.filter((c) => c !== b.dataset.value) });
+
+            ui.on('cat-del', async (b) => {
+                await saveSettings({ categories: state.config.categories.filter((c) => c !== b.dataset.value) });
                 app.refresh();
             });
             ui.on('open-import', () => openImportModal());
             ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?tzOffset=${tzOffset()}`); });
-            ui.on('exp-json', () => { location.href = spaceUrl('/export/json'); });
             ui.on('exp-zip', async (b) => {
                 b.disabled = true;
                 ui.cursor.progress(true);

@@ -16,12 +16,13 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 
 - **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
 - **Overview and billing cycles**: Monthly category doughnut chart, cashflow stats, recent activity, and configurable billing cycle start day (`1-31`) with start-month or end-month labeling.
-- **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk category updates, bulk delete, and sticky "Add more" batch entry.
+- **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk edits of type, category, and tags, bulk delete, and sticky "Add more" batch entry.
+- **Categories and tags**: One category list shared by income and expenses, starting from `Uncategorized`, with new categories created straight from the category picker and tag autocomplete from tags already in use.
 - **Native multi-currency**: Static ISO 4217 currency catalog formatted via `Intl.NumberFormat`, native currency per transaction, and exclusive single-currency filtering across tables and charts.
 - **Receipts and attachments**: Attach images and PDFs (up to 10 MB) to any transaction, with automatic browser-side `<canvas>` compression for images over 400 KB and a full-screen image viewer.
 - **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
 - **Analysis dashboard**: Time-series Income vs. Expense cashflow across `1M`, `6M`, `YTD`, `1Y`, and `All`, category breakdown meters, largest expenses, and consistent spend insights.
-- **Guided import and full backup**: CSV and JSON import with column mapping, duplicate skipping, and presets for ExpenseOwl, Actual Budget, Firefly III, YNAB, and Mint, plus CSV, JSON, and full ZIP backup/restore.
+- **Guided import and full backup**: CSV import with column mapping, duplicate skipping, and presets for ExpenseOwl v4, Actual Budget, Firefly III, YNAB, and Mint. Imported categories join the category list or optionally replace it. Exports cover CSV and full ZIP backup/restore.
 - **Self-contained UI and PWA**: Catppuccin Mocha dark theme with opt-in Light mode, self-hosted fonts and icons, and installable PWA support.
 
 ## Screenshots
@@ -138,7 +139,7 @@ make build
 
 On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view.
 
-All ledger settings (default currency, billing cycle start day and label, expense and income categories, and light/dark theme) are configured in the Settings view and persisted inside the `-config` directory.
+Ledger settings (default currency, billing cycle start day and label, and categories) are configured in the Settings view and persisted inside the `-config` directory. The light/dark theme is saved per browser.
 
 ## Notes
 

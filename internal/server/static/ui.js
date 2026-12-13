@@ -211,18 +211,6 @@ const ui = {
         </span>`;
     },
 
-    tonePills({ name, value, options, ground = false }) {
-        const fill = ui.tracks[ground ? 'ground' : 'panel'];
-        return `<span role="radiogroup" data-ui="radiogroup" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full ${fill.track} p-1">
-            ${options.map((o) => {
-                const on = o.value === value;
-                const t = o.tone || 'neutral';
-                const onCls = t === 'neutral' ? `${fill.on} aria-checked:text-text` : `aria-checked:bg-${t}/15 aria-checked:text-${t}`;
-                return `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-overlay1 transition-colors hover:text-text ${onCls} ${ui.cls.focus}">${o.icon ? `<i data-lucide="${o.icon}" class="size-3.5"></i>` : ui.dot(t === 'neutral' ? 'overlay0' : t)}${ui.esc(o.label)}</button>`;
-            }).join('')}
-        </span>`;
-    },
-
     choices({ name, value, options, columns = 1 }) {
         const grid = { 1: 'grid-cols-1', 2: 'grid-cols-1 sm:grid-cols-2', 3: 'grid-cols-1 sm:grid-cols-3' }[columns];
         return `<span role="radiogroup" data-ui="radiogroup" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" class="grid ${grid} gap-2">
@@ -236,9 +224,9 @@ const ui = {
         </span>`;
     },
 
-    select({ name, value = '', options, placeholder = 'Select', searchable = false, icon, pill = false, size = 'md', collapse = false, attrs = '' }) {
+    select({ name, value = '', options, placeholder = 'Select', searchable = false, create, icon, pill = false, size = 'md', collapse = false, attrs = '' }) {
         const current = options.find((o) => o.value === value);
-        ui.selectOptions[name] = { options, searchable };
+        ui.selectOptions[name] = { options, searchable: searchable || Boolean(create), create };
         const lead = current?.dot ? ui.dot(current.dot) : current?.icon ? `<i data-lucide="${current.icon}" class="size-4 shrink-0 text-overlay1"></i>` : icon ? `<i data-lucide="${icon}" class="size-4 shrink-0 text-overlay1"></i>` : '';
         const label = current ? current.label : placeholder;
         const sm = pill && size === 'sm';
@@ -254,20 +242,28 @@ const ui = {
 
     openSelect(button) {
         const name = button.dataset.name;
-        const { options, searchable } = ui.selectOptions[name] || { options: [] };
+        const { options, searchable, create } = ui.selectOptions[name] || { options: [] };
         let query = '';
         let active = Math.max(0, options.findIndex((o) => o.value === button.dataset.value));
         button.setAttribute('aria-expanded', 'true');
 
-        const filtered = () => (query ? options.map((o) => ({ o, s: ui.fuzzy(query, `${o.label} ${o.hint || ''} ${o.value}`) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).map((x) => x.o) : options);
+        const matched = () => (query ? options.map((o) => ({ o, s: ui.fuzzy(query, `${o.label} ${o.hint || ''} ${o.value}`) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).map((x) => x.o) : options);
+        const creatable = () => {
+            const q = query.trim();
+            return create && q && !options.some((o) => o.label.toLowerCase() === q.toLowerCase()) ? q : '';
+        };
+        const filtered = () => {
+            const q = creatable();
+            return q ? [...matched(), { value: q, label: `Add '${q}'`, icon: 'plus', create: true }] : matched();
+        };
         const lead = (o) => (o.dot ? ui.dot(o.dot) : o.icon ? `<i data-lucide="${o.icon}" class="size-4 shrink-0 text-overlay1"></i>` : '');
 
         const listHtml = () => {
             const items = filtered();
             if (!items.length) return '<li class="px-3 py-6 text-center text-sm text-overlay1">No matches</li>';
             return items.map((o, i) => {
-                const selected = o.value === button.dataset.value;
-                return `<li role="option" aria-selected="${selected}" data-index="${i}" data-value="${ui.esc(o.value)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}">
+                const selected = !o.create && o.value === button.dataset.value;
+                return `<li role="option" aria-selected="${selected}" data-index="${i}" data-value="${ui.esc(o.value)}" ${o.create ? 'data-create' : ''} class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}">
                     ${lead(o)}
                     <span class="min-w-0 flex-1"><span class="block truncate">${ui.esc(o.label)}</span>${o.hint ? `<span class="block truncate text-xs text-overlay1">${ui.esc(o.hint)}</span>` : ''}</span>
                     ${selected ? '<i data-lucide="check" class="size-4 shrink-0 text-mauve"></i>' : ''}
@@ -288,7 +284,21 @@ const ui = {
             ui.icons(list);
             list.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
         };
-        const choose = (value) => {
+        const choose = async (value, adding = false) => {
+            if (adding) {
+                ui.popover.close();
+                ui.cursor.busy(true);
+                let made;
+                try {
+                    made = await create(value);
+                } finally {
+                    ui.cursor.busy(false);
+                }
+                button.focus();
+                if (!made) return;
+                if (!options.some((o) => o.value === made.value)) options.push(made);
+                value = made.value;
+            }
             const opt = options.find((o) => o.value === value);
             if (!opt) return;
             button.dataset.value = value;
@@ -311,13 +321,13 @@ const ui = {
         });
         list.addEventListener('click', (e) => {
             const li = e.target.closest('[data-value]');
-            if (li) choose(li.dataset.value);
+            if (li) choose(li.dataset.value, li.hasAttribute('data-create'));
         });
         const keys = (e) => {
             const items = filtered();
             if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); redraw(); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); redraw(); }
-            else if (e.key === 'Enter' && items[active]) { e.preventDefault(); choose(items[active].value); }
+            else if (e.key === 'Enter' && items[active]) { e.preventDefault(); choose(items[active].value, Boolean(items[active].create)); }
         };
         (search || list).addEventListener('keydown', keys);
         if (search) {

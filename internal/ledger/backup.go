@@ -139,7 +139,7 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 		return ImportResult{}, err
 	}
 	dupKey := func(tx Transaction) string {
-		return tx.Date.UTC().Format("2006-01-02") + "|" + tx.Type + "|" + strconv.FormatFloat(tx.Amount, 'f', 2, 64) + "|" + tx.Currency + "|" + strings.ToLower(strings.TrimSpace(tx.Name))
+		return localYMD(tx.Date, req.TimezoneOffsetMin) + "|" + tx.Type + "|" + strconv.FormatFloat(tx.Amount, 'f', 2, 64) + "|" + tx.Currency + "|" + strings.ToLower(strings.TrimSpace(tx.Name))
 	}
 	seen := make(map[string]bool, len(existing))
 	for _, tx := range existing {
@@ -207,15 +207,15 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 	return res, nil
 }
 
-func (s *Store) RestoreBackupZIP(spaceID string, r io.ReaderAt, size int64) (ImportResult, error) {
+func (s *Store) RestoreBackupZIP(spaceID string, author func(userID string) string, r io.ReaderAt, size int64) (ImportResult, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	return sp.restoreBackupZIP(r, size)
+	return sp.restoreBackupZIP(author, r, size)
 }
 
-func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, error) {
+func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.ReaderAt, size int64) (ImportResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
@@ -274,6 +274,7 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 				return ImportResult{}, fmt.Errorf("%w: invalid transaction file %s", ErrInvalid, rest)
 			}
 			for i := range txs {
+				txs[i].UserID = author(txs[i].UserID)
 				for j := range txs[i].Attachments {
 					att := &txs[i].Attachments[j]
 					if _, err := uuid.Parse(att.ID); err != nil {
@@ -318,6 +319,9 @@ func (s *spaceStore) restoreBackupZIP(r io.ReaderAt, size int64) (ImportResult, 
 			return ImportResult{}, fmt.Errorf("%w: invalid config.json", ErrInvalid)
 		}
 		nextCfg = normalizeConfig(cfg)
+		for i := range nextCfg.RecurringRules {
+			nextCfg.RecurringRules[i].UserID = author(nextCfg.RecurringRules[i].UserID)
+		}
 		hasCfg = true
 	}
 

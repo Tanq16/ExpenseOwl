@@ -179,17 +179,17 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 			delete(targetSpace.Members, u.ID)
 		}
 	}
-	if err := a.saveFileLocked("users.json"); err != nil {
-		rollbackCreate()
-		a.mu.Unlock()
-		a.failSave(w, r, "users.json", err)
-		return
-	}
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		rollbackCreate()
-		a.saveLogged("users.json")
 		a.mu.Unlock()
 		a.failSave(w, r, "spaces.json", err)
+		return
+	}
+	if err := a.saveFileLocked("users.json"); err != nil {
+		rollbackCreate()
+		a.saveLogged("spaces.json")
+		a.mu.Unlock()
+		a.failSave(w, r, "users.json", err)
 		return
 	}
 	view := a.userViewLocked(u)

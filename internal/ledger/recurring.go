@@ -16,16 +16,19 @@ func validateRecurringRule(r *RecurringRule, cfg Config) error {
 	if err := validateEntryFields(&r.Name, &r.Type, &r.Amount, &r.Currency, &r.Category, &r.Tags, &r.Notes, cfg); err != nil {
 		return err
 	}
-	if _, err := parseYMD(r.StartDate); err != nil {
+	start, err := parseYMD(r.StartDate)
+	if err != nil {
 		return fmt.Errorf("%w: invalid startDate", ErrInvalid)
+	}
+	if y := start.Year(); y < MinYear || y > MaxYear {
+		return fmt.Errorf("%w: startDate year must be between %d and %d", ErrInvalid, MinYear, MaxYear)
 	}
 	if r.EndDate != "" {
 		endT, err := parseYMD(r.EndDate)
 		if err != nil {
 			return fmt.Errorf("%w: invalid endDate", ErrInvalid)
 		}
-		startT, _ := parseYMD(r.StartDate)
-		if endT.Before(startT) {
+		if endT.Before(start) {
 			return fmt.Errorf("%w: endDate must be on or after startDate", ErrInvalid)
 		}
 	}
@@ -458,15 +461,9 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		}
 		today := clampMaterializeToday(todayYMD, rule.TimezoneOffsetMin)
 		limit := today
-		var hasEnd bool
-		var end time.Time
 		if rule.EndDate != "" {
-			if e, err := parseYMD(rule.EndDate); err == nil {
-				hasEnd = true
-				end = e
-				if end.Before(limit) {
-					limit = end
-				}
+			if end, err := parseYMD(rule.EndDate); err == nil && end.Before(limit) {
+				limit = end
 			}
 		}
 		var lastGen time.Time
@@ -488,10 +485,6 @@ func (s *spaceStore) materializeLocked(todayYMD string) error {
 		for step := startStep; generated < 4000; step++ {
 			occ := occurrenceAt(start, rule.Interval, rule.IntervalDays, step)
 			if occ.After(limit) {
-				if hasEnd && occ.After(end) && !today.Before(end) {
-					rule.Active = false
-					cfgDirty = true
-				}
 				break
 			}
 			if hasLast && !occ.After(lastGen) {

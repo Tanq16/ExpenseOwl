@@ -663,15 +663,15 @@ func (s *spaceStore) bulkDeleteTransactions(ids []string) (int, error) {
 	return deleted, nil
 }
 
-func (s *Store) AddAttachment(spaceID, txID, filename, mimeType string, r io.Reader) (Attachment, error) {
+func (s *Store) AddAttachment(spaceID, txID, filename string, r io.Reader) (Attachment, error) {
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return Attachment{}, err
 	}
-	return sp.addAttachment(txID, filename, mimeType, r)
+	return sp.addAttachment(txID, filename, r)
 }
 
-func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader) (Attachment, error) {
+func (s *spaceStore) addAttachment(txID, filename string, r io.Reader) (Attachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
@@ -681,10 +681,6 @@ func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader)
 	if err != nil {
 		return Attachment{}, err
 	}
-	ext, canonicalMime, ok := allowedAttachmentExt(mimeType, filename)
-	if !ok {
-		return Attachment{}, fmt.Errorf("%w: unsupported attachment type %q", ErrInvalid, mimeType)
-	}
 	var head [512]byte
 	hn, readErr := io.ReadFull(r, head[:])
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
@@ -693,8 +689,9 @@ func (s *spaceStore) addAttachment(txID, filename, mimeType string, r io.Reader)
 	if hn == 0 {
 		return Attachment{}, fmt.Errorf("%w: empty attachment", ErrInvalid)
 	}
-	if !contentMatchesAttachmentExt(head[:hn], ext) {
-		return Attachment{}, fmt.Errorf("%w: attachment content does not match %s", ErrInvalid, canonicalMime)
+	ext, canonicalMime, ok := detectAttachmentType(head[:hn])
+	if !ok {
+		return Attachment{}, fmt.Errorf("%w: attachments must be an image or a PDF", ErrInvalid)
 	}
 	attID := uuid.New().String()
 	storedName := attID + ext
@@ -862,19 +859,14 @@ func CanonicalAttachmentMime(ext string) (string, bool) {
 	return "", false
 }
 
-func allowedAttachmentExt(mimeType, filename string) (string, string, bool) {
-	m := strings.ToLower(strings.TrimSpace(mimeType))
-	if m == "image/jpg" {
-		m = "image/jpeg"
-	}
+func detectAttachmentType(sample []byte) (string, string, bool) {
+	detected := http.DetectContentType(sample)
 	for _, t := range attachmentTypes {
-		if t.mime == m {
+		if t.mime == detected {
 			return t.ext, t.mime, true
 		}
 	}
-	ext := canonicalAttachmentExt(filepath.Ext(filename))
-	mime, ok := CanonicalAttachmentMime(ext)
-	return ext, mime, ok
+	return "", "", false
 }
 
 func contentMatchesAttachmentExt(sample []byte, ext string) bool {

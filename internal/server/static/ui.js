@@ -114,13 +114,14 @@ const ui = {
         return disabled ? `<span data-tip="${ui.esc(tip)}" class="inline-flex">${btn}</span>` : btn;
     },
 
-    chip(text, { tone = 'neutral', icon, mono = false, tip = '', remove, action, attrs = '' } = {}) {
-        const inner = `${icon ? `<i data-icon="${icon}" class="size-3 shrink-0"></i>` : ''}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100"><i data-icon="x" class="size-3"></i></button>` : ''}`;
-        const cls = `inline-flex max-w-full items-center gap-1.5 rounded-full select-none ${remove ? 'pr-1' : 'pr-2.5'} pl-2.5 py-1 text-xs font-medium ${ui.tone.chip(tone)} ${mono ? 'font-mono' : ''}`;
+    chip(text, { tone = 'neutral', icon, mono = false, tip = '', remove, action, attrs = '', avatar } = {}) {
+        const lead = avatar ? ui.avatar(text, avatar, 'size-6 text-xs') : icon ? `<i data-icon="${icon}" class="size-3 shrink-0"></i>` : '';
+        const inner = `${lead}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100" ${attrs}><i data-icon="x" class="size-3"></i></button>` : ''}`;
+        const cls = `inline-flex max-w-full items-center gap-1.5 rounded-full select-none ${remove ? 'pr-1' : 'pr-2.5'} ${avatar ? 'pl-1' : 'pl-2.5'} py-1 text-xs font-medium ${ui.tone.chip(tone)} ${mono ? 'font-mono' : ''}`;
         if (action) {
             return `<button type="button" data-action="${action}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls} transition-opacity hover:opacity-85 ${ui.cls.focus}" ${attrs}>${inner}</button>`;
         }
-        return `<span ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls}" ${attrs}>${inner}</span>`;
+        return `<span ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls}" ${remove ? '' : attrs}>${inner}</span>`;
     },
 
     count(n, tone = 'neutral') {
@@ -477,31 +478,6 @@ const ui = {
             items[Number(b.dataset.menuIndex)].onSelect?.();
         });
         return el;
-    },
-
-    contextMenu(root, selector, build, { signal } = {}) {
-        root.addEventListener('contextmenu', (e) => {
-            if (e.shiftKey || e.target.closest(TEXT_FIELD)) return;
-            const target = e.target.closest(selector);
-            const items = target && build(target);
-            if (!items) return;
-            e.preventDefault();
-            const r = e.button === -1 || (!e.clientX && !e.clientY) ? target.getBoundingClientRect() : new DOMRect(e.clientX, e.clientY, 0, 0);
-            const anchor = document.createElement('span');
-            anchor.className = 'pointer-events-none fixed size-0';
-            anchor.style.left = `${r.left}px`;
-            anchor.style.top = `${r.top}px`;
-            ui.layer().appendChild(anchor);
-            target.dataset.menu = 'open';
-            const pop = ui.menu(anchor, items, { align: 'start' });
-            const gone = new MutationObserver(() => {
-                if (pop.isConnected) return;
-                gone.disconnect();
-                anchor.remove();
-                delete target.dataset.menu;
-            });
-            gone.observe(pop.parentElement, { childList: true });
-        }, { signal });
     },
 
     banner({ tone = 'blue', icon = 'info', title = '', body = '', actions = '' }) {

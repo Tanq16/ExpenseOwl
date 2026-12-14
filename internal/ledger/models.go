@@ -217,6 +217,7 @@ type ImportRequest struct {
 	Transactions      []Transaction `json:"transactions"`
 	SkipDuplicates    bool          `json:"skipDuplicates"`
 	ReplaceCategories bool          `json:"replaceCategories"`
+	TimezoneOffsetMin int           `json:"timezoneOffsetMin"`
 }
 
 type ImportResult struct {

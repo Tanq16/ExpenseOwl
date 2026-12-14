@@ -181,6 +181,13 @@ func (a *Auth) HasSpace(spaceID string) bool {
 	return ok
 }
 
+func (a *Auth) IsMember(spaceID, userID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sp := a.spaces[spaceID]
+	return sp != nil && sp.Members[userID] != ""
+}
+
 func (a *Auth) loadJSON(name string, dst any) error {
 	data, err := os.ReadFile(filepath.Join(a.cfg.Dir, name))
 	if errors.Is(err, os.ErrNotExist) {

@@ -1,6 +1,10 @@
 const authUI = {
     loginNotice: '',
 
+    settingRow(label, hint, control) {
+        return `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
+    },
+
     userTone(name) {
         const tones = ['mauve', 'sapphire', 'teal', 'peach', 'pink', 'lavender', 'sky', 'flamingo', 'green', 'yellow'];
         let h = 0;
@@ -126,7 +130,6 @@ const authUI = {
                 <h2 class="font-display text-[16px] font-medium text-text">Two-factor authentication</h2>
                 ${ui.status(on ? 'On' : 'Off', on ? 'green' : 'neutral')}
             </header>
-            <p class="text-sm text-overlay1">${on ? 'An authenticator code is required when you sign in.' : 'Add a TOTP authenticator app for an extra step at sign-in.'}</p>
             <footer class="flex">
                 ${on
                     ? ui.button('Remove two-factor', { icon: 'shield-off', variant: 'danger', attrs: 'data-mfa-remove' })
@@ -266,7 +269,7 @@ const authUI = {
                         </div>
                         <p class="mt-0.5 text-xs text-overlay1">Created ${fmtLocalDate(t.created)}</p>
                     </div>
-                    <span class="${ui.cls.reveal}">${ui.iconButton('trash-2', { tip: 'Revoke', size: 'sm', variant: 'danger', attrs: `data-tok-del="${ui.esc(t.id)}" data-tok-name="${ui.esc(t.name)}"` })}</span>
+                    ${ui.iconButton('trash-2', { tip: 'Revoke', size: 'sm', variant: 'danger', attrs: `data-tok-del="${ui.esc(t.id)}" data-tok-name="${ui.esc(t.name)}"` })}
                 </li>`;
             }).join('');
             ui.icons(listHost);
@@ -566,7 +569,7 @@ const authUI = {
                                     <span class="ml-1 font-mono">${u.sessionCount} session${u.sessionCount === 1 ? '' : 's'} · ${u.tokenCount} token${u.tokenCount === 1 ? '' : 's'}</span>
                                 </div>
                             </div>
-                            <span class="${ui.cls.reveal}">${ui.iconButton('ellipsis', { tip: 'Actions', size: 'sm', attrs: `data-adm-user-menu="${ui.esc(u.id)}"` })}</span>
+                            ${ui.iconButton('ellipsis', { tip: 'Actions', size: 'sm', attrs: `data-adm-user-menu="${ui.esc(u.id)}"` })}
                         </li>`).join('')}</ul>`;
                     ui.icons(host);
                 };
@@ -724,11 +727,7 @@ const authUI = {
                             <section class="flex flex-col gap-2">
                                 <p class="${ui.cls.label}">Members</p>
                                 <div class="flex flex-wrap gap-1.5">
-                                    ${sp.members.map((m) => `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 ${shared ? 'pr-1' : 'pr-2.5'} py-1 pl-1 text-xs font-medium text-text">
-                                        ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
-                                        <span>${ui.esc(m.username)}</span>
-                                        ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red ${ui.cls.focus}"><i data-icon="x" class="size-3"></i></button>` : ''}
-                                    </span>`).join('')}
+                                    ${sp.members.map((m) => ui.chip(m.username, { avatar: authUI.userTone(m.username), remove: shared ? 'sp-rm-mem' : '', attrs: `data-sp="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}"` })).join('')}
                                 </div>
                             </section>
                             ${shared ? `<footer class="mt-auto flex items-center gap-2 pt-1">
@@ -787,6 +786,24 @@ const authUI = {
                     });
                 });
 
+                ui.on('sp-rm-mem', async (b) => {
+                    const sp = spaces.find((s) => s.id === b.dataset.sp);
+                    if (!sp) return;
+                    const name = b.dataset.value;
+                    const last = sp.members.length <= 1;
+                    const { ok } = await ui.confirm({
+                        title: `Remove ${name}?`,
+                        message: last ? 'This is the last member. Removing them will delete this shared account and its ledger data.' : `${ui.esc(name)} will lose access to ${ui.esc(sp.name)}.`,
+                        confirmLabel: 'Remove',
+                        danger: true,
+                        icon: 'user-minus',
+                    });
+                    if (!ok) return;
+                    await api.del(`/api/admin/spaces/${sp.id}/members/${b.dataset.uid}`);
+                    ui.toast(last ? 'Shared account deleted' : 'Member removed', { tone: 'neutral', icon: 'user-minus' });
+                    draw();
+                });
+
                 host.addEventListener('click', async (e) => {
                     const ren = e.target.closest('[data-sp-rename]');
                     if (ren) {
@@ -835,24 +852,6 @@ const authUI = {
                             ui.toast('Member added', { tone: 'green', icon: 'circle-check' });
                             draw();
                         });
-                        return;
-                    }
-                    const rmMem = e.target.closest('[data-sp-rm-mem]');
-                    if (rmMem) {
-                        const sp = spaces.find((s) => s.id === rmMem.dataset.spRmMem);
-                        if (!sp) return;
-                        const last = sp.members.length <= 1;
-                        const { ok } = await ui.confirm({
-                            title: `Remove ${rmMem.dataset.uname}?`,
-                            message: last ? 'This is the last member. Removing them will delete this shared account and its ledger data.' : `${ui.esc(rmMem.dataset.uname)} will lose access to ${ui.esc(sp.name)}.`,
-                            confirmLabel: 'Remove',
-                            danger: true,
-                            icon: 'user-minus',
-                        });
-                        if (!ok) return;
-                        await api.del(`/api/admin/spaces/${sp.id}/members/${rmMem.dataset.uid}`);
-                        ui.toast(last ? 'Shared account deleted' : 'Member removed', { tone: 'neutral', icon: 'user-minus' });
-                        draw();
                         return;
                     }
                     const delSp = e.target.closest('[data-sp-del]');
@@ -910,7 +909,7 @@ const authUI = {
                                 </div>
                                 <p class="mt-0.5 text-xs text-overlay1">${ui.esc(t.ownerUsername)} · Created ${fmtLocalDate(t.created)}</p>
                             </div>
-                            <span class="${ui.cls.reveal}">${ui.iconButton('trash-2', { tip: 'Revoke', size: 'sm', variant: 'danger', attrs: `data-adm-tok-del="${ui.esc(t.id)}" data-adm-tok-name="${ui.esc(t.name)}"` })}</span>
+                            ${ui.iconButton('trash-2', { tip: 'Revoke', size: 'sm', variant: 'danger', attrs: `data-adm-tok-del="${ui.esc(t.id)}" data-adm-tok-name="${ui.esc(t.name)}"` })}
                         </li>`;
                     }).join('')}</ul>`;
                     ui.icons(host);
@@ -980,7 +979,6 @@ const authUI = {
             admin: true,
             nav: ['Security', 'shield'],
             render() {
-                const settingRow = (label, hint, control) => `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
                     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
                         <h1 class="font-display text-2xl text-text">Security</h1>
@@ -992,7 +990,7 @@ const authUI = {
                             ${authUI.renderMFAPanel(state.me)}
                             <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                                 <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
-                                ${settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'adm-light', label: 'Light Mode', checked: ui.theme.light() }))}
+                                ${authUI.settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'adm-light', label: 'Light Mode', checked: ui.theme.light() }))}
                             </section>
                         </div>
                     </div>

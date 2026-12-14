@@ -236,8 +236,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request, 
 	}
 	defer file.Close()
 
-	mimeType := header.Header.Get("Content-Type")
-	att, err := s.store.AddAttachment(a.Space, r.PathValue("id"), header.Filename, mimeType, file)
+	att, err := s.store.AddAttachment(a.Space, r.PathValue("id"), header.Filename, file)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -460,7 +459,13 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a au
 		writeError(w, r, err)
 		return
 	}
-	res, err := s.store.RestoreBackupZIP(a.Space, bytes.NewReader(data), int64(len(data)))
+	author := func(id string) string {
+		if s.auth.IsMember(a.Space, id) {
+			return id
+		}
+		return a.User.ID
+	}
+	res, err := s.store.RestoreBackupZIP(a.Space, author, bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		writeError(w, r, err)
 		return

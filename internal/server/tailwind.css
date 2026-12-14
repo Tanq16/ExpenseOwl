@@ -28,6 +28,10 @@
   @media (hover: hover) { &:hover { @slot; } }
   &:active { @slot; }
 }
+@custom-variant folded {
+  @media (width < 40rem) { @slot; }
+  &:where([data-tight] *) { @slot; }
+}
 @layer base {
   button:not(:disabled), [role="button"], [role="option"], a[href], summary { cursor: pointer; }
   button, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [role="tab"], summary, #nav a { user-select: none; -webkit-user-select: none; }

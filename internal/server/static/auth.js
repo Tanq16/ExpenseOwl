@@ -239,7 +239,7 @@ const authUI = {
     },
 
     renderTokensPanel() {
-        return `<section class="${ui.cls.panel} flex flex-col gap-4 p-5 lg:col-span-2">
+        return `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
             <header class="flex items-center justify-between gap-2">
                 <h2 class="font-display text-[16px] font-medium text-text">Agent tokens</h2>
                 ${ui.button('New token', { icon: 'plus', size: 'sm', variant: 'primary', attrs: 'data-tok-new' })}
@@ -532,13 +532,8 @@ const authUI = {
             nav: ['Users', 'users'],
             render() {
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                        <h1 class="font-display text-2xl text-text">Users</h1>
-                        <div class="flex items-center gap-2">
-                            ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                            ${ui.button('New User', { icon: 'user-plus', variant: 'primary', action: 'adm-user-add', collapse: true })}
-                        </div>
-                    </div>
+                    ${pageHead('Users', `<span class="ml-auto">${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}</span>
+                        ${ui.button('New User', { icon: 'user-plus', variant: 'primary', action: 'adm-user-add', collapse: true })}`)}
                     <section class="${ui.cls.panel} p-4" data-adm-users></section>
                 </div>`;
             },
@@ -686,13 +681,8 @@ const authUI = {
             nav: ['Accounts', 'layers'],
             render() {
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                        <h1 class="font-display text-2xl text-text">Accounts</h1>
-                        <div class="flex items-center gap-2">
-                            ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                            ${ui.button('New Shared Account', { icon: 'plus', variant: 'primary', action: 'adm-space-add', collapse: true })}
-                        </div>
-                    </div>
+                    ${pageHead('Accounts', `<span class="ml-auto">${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}</span>
+                        ${ui.button('New Shared Account', { icon: 'plus', variant: 'primary', action: 'adm-space-add', collapse: true })}`)}
                     <div data-adm-spaces></div>
                 </div>`;
             },
@@ -881,10 +871,7 @@ const authUI = {
             nav: ['Tokens', 'key-round'],
             render() {
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                        <h1 class="font-display text-2xl text-text">Agent Tokens</h1>
-                        ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                    </div>
+                    ${pageHead('Agent Tokens', `<span class="ml-auto">${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}</span>`)}
                     <section class="${ui.cls.panel} p-4" data-adm-tokens></section>
                 </div>`;
             },
@@ -932,13 +919,8 @@ const authUI = {
             nav: ['Activity', 'scroll-text'],
             render() {
                 return `<div class="flex h-full min-h-0 flex-col">
-                    <div class="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3">
-                        <h1 class="font-display text-2xl text-text">Activity</h1>
-                        <div class="flex items-center gap-2">
-                            ${ui.iconButton('refresh-cw', { tip: 'Refresh', variant: 'secondary', action: 'adm-log-refresh' })}
-                            ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                        </div>
-                    </div>
+                    ${pageHead('Activity', `<span class="ml-auto">${ui.iconButton('refresh-cw', { tip: 'Refresh', variant: 'secondary', action: 'adm-log-refresh' })}</span>
+                        ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}`)}
                     <section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col p-4" data-adm-log></section>
                 </div>`;
             },
@@ -980,10 +962,7 @@ const authUI = {
             nav: ['Security', 'shield'],
             render() {
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
-                    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-                        <h1 class="font-display text-2xl text-text">Security</h1>
-                        ${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}
-                    </div>
+                    ${pageHead('Security', `<span class="ml-auto">${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}</span>`)}
                     <div class="grid items-start gap-4 lg:grid-cols-2">
                         ${authUI.renderPasswordPanel()}
                         <div class="flex flex-col gap-4">

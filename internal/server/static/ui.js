@@ -94,10 +94,10 @@ const ui = {
         const sizes = { sm: 'h-8 px-3 text-xs gap-1.5', md: 'h-10 px-4 text-sm gap-2', lg: 'h-12 px-6 text-sm gap-2' };
         const iconSize = size === 'sm' ? 'size-3.5' : 'size-4';
         const i = (name, extra = '') => `<i data-icon="${name}" class="${iconSize} shrink-0 ${extra}"></i>`;
-        const labelHtml = collapse ? `<span data-label class="max-sm:hidden">${ui.esc(label)}</span>` : `<span>${ui.esc(label)}</span>`;
+        const labelHtml = collapse ? `<span data-label class="folded:hidden">${ui.esc(label)}</span>` : `<span>${ui.esc(label)}</span>`;
         const tipText = tip || (collapse ? label : '');
         const tipAttrs = `data-tip="${ui.esc(tipText)}" ${tip ? '' : 'data-tip-collapse'}`;
-        const btn = `<button type="${type}" ${tipText && !disabled ? tipAttrs : ''} class="inline-flex shrink-0 items-center justify-center rounded-full font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus} ${collapse ? `${{ sm: 'max-sm:w-8', md: 'max-sm:w-10', lg: 'max-sm:w-12' }[size]} max-sm:px-0` : ''} ${variants[variant]} ${sizes[size]}" ${action ? `data-action="${action}"` : ''} ${disabled ? 'disabled' : ''} ${attrs}>${icon ? i(icon, spin ? 'animate-spin' : '') : ''}${labelHtml}${iconRight ? i(iconRight, '-mr-1 opacity-70') : ''}</button>`;
+        const btn = `<button type="${type}" ${tipText && !disabled ? tipAttrs : ''} class="inline-flex shrink-0 items-center justify-center rounded-full font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus} ${collapse ? `${{ sm: 'folded:w-8', md: 'folded:w-10', lg: 'folded:w-12' }[size]} folded:px-0` : ''} ${variants[variant]} ${sizes[size]}" ${action ? `data-action="${action}"` : ''} ${disabled ? 'disabled' : ''} ${attrs}>${icon ? i(icon, spin ? 'animate-spin' : '') : ''}${labelHtml}${iconRight ? i(iconRight, '-mr-1 opacity-70') : ''}</button>`;
         return disabled && tipText ? `<span ${tipAttrs} class="inline-flex">${btn}</span>` : btn;
     },
 
@@ -231,7 +231,7 @@ const ui = {
             ${options.map((o) => {
                 const on = o.value === value;
                 const named = vertical || o.compact ? `aria-label="${ui.esc(o.label)}" ${o.disabled ? '' : `data-tip="${ui.esc(o.label)}"`} ${o.compact ? 'data-tip-collapse' : ''}` : '';
-                const radio = `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" ${named} ${o.disabled ? 'disabled' : ''} class="group flex ${full ? 'flex-1' : ''} items-center justify-center gap-2 whitespace-nowrap rounded-full ${vertical ? 'size-8' : 'px-3.5 py-1.5'} text-sm font-medium text-overlay1 transition-colors hover:text-text ${fill.on} aria-checked:text-text disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">${o.icon ? `<i data-icon="${o.icon}" class="size-4 group-aria-checked:text-mauve"></i>` : ''}${vertical ? '' : `<span ${o.compact ? 'data-label' : ''} class="${o.icon && o.compact ? 'max-sm:hidden' : ''}">${ui.esc(o.label)}</span>`}${o.count !== undefined ? `<span class="${ui.cls.count} ${fill.count} text-subtext0 group-aria-checked:bg-mauve/15 group-aria-checked:text-mauve">${o.count}</span>` : ''}</button>`;
+                const radio = `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" ${named} ${o.disabled ? 'disabled' : ''} class="group flex ${full ? 'flex-1' : ''} items-center justify-center gap-2 whitespace-nowrap rounded-full ${vertical ? 'size-8' : 'px-3.5 py-1.5'} text-sm font-medium text-overlay1 transition-colors hover:text-text ${fill.on} aria-checked:text-text disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">${o.icon ? `<i data-icon="${o.icon}" class="size-4 group-aria-checked:text-mauve"></i>` : ''}${vertical ? '' : `<span ${o.compact ? 'data-label' : ''} class="${o.icon && o.compact ? 'folded:hidden' : ''}">${ui.esc(o.label)}</span>`}${o.count !== undefined ? `<span class="${ui.cls.count} ${fill.count} text-subtext0 group-aria-checked:bg-mauve/15 group-aria-checked:text-mauve">${o.count}</span>` : ''}</button>`;
                 return vertical && o.disabled ? `<span data-tip="${ui.esc(o.label)}" class="inline-flex">${radio}</span>` : radio;
             }).join('')}
         </span>`;
@@ -257,8 +257,8 @@ const ui = {
         const label = current ? current.label : placeholder;
         const sm = pill && size === 'sm';
         const shape = !pill ? 'w-full rounded-2xl gap-2.5 px-4 py-2.5 text-sm' : sm ? 'h-8 w-auto rounded-full gap-1.5 px-3 text-xs' : 'h-10 w-auto rounded-full gap-2.5 px-4 py-2.5 text-sm';
-        const folded = collapse ? `max-sm:justify-center max-sm:px-0 ${sm ? 'max-sm:w-8' : 'max-sm:w-10'}` : '';
-        const hide = collapse ? 'max-sm:hidden' : '';
+        const folded = collapse ? `folded:justify-center folded:px-0 ${sm ? 'folded:w-8' : 'folded:w-10'}` : '';
+        const hide = collapse ? 'folded:hidden' : '';
         return `<button type="button" data-ui="select" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" ${collapse ? `data-tip="${ui.esc(label)}" data-tip-collapse` : ''} aria-haspopup="listbox" aria-expanded="false" class="flex ${shape} ${folded} items-center bg-surface0 text-left transition-colors hover:bg-surface1 aria-expanded:bg-surface1 ${ui.cls.focus} pointer-coarse:text-[16px]" ${attrs}>
             <span data-select-lead class="contents ${sm ? '[&_svg]:size-3.5' : ''}">${lead}</span>
             <span data-select-label ${collapse ? 'data-label' : ''} class="min-w-0 flex-1 truncate ${hide} ${current ? 'text-text' : 'text-overlay0'}">${ui.esc(label)}</span>
@@ -378,6 +378,11 @@ const ui = {
 
     fmtDate(v) {
         return new Date(`${v}T00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    },
+
+    fmtRange(from, to) {
+        const span = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        return span.formatRange(new Date(`${from}T00:00`), new Date(`${to}T00:00`));
     },
 
     ymd(d) {
@@ -1118,14 +1123,28 @@ const ui = {
             if (e.target === document.body) ui.keyedAt = performance.now();
         }, true);
         const each = (el) => (el.dataset.scroll === 'lane' ? ui.scrollbar(el) : el._scrollbar || ui.scrollSeen.observe(el));
-        const attach = (root) => {
-            if (root.matches?.('[data-scroll]')) each(root);
-            root.querySelectorAll?.('[data-scroll]').forEach(each);
-        };
+        const attach = (root) => [['[data-scroll]', each], ['[data-bar]', ui.fitBar]].forEach(([sel, fn]) => {
+            if (root.matches?.(sel)) fn(root);
+            root.querySelectorAll?.(sel).forEach(fn);
+        });
         attach(document.body);
         new MutationObserver((records) => {
             for (const r of records) r.addedNodes.forEach((n) => n.nodeType === 1 && n.isConnected && attach(n));
         }).observe(document.body, { childList: true, subtree: true });
+    },
+
+    fitBar(bar) {
+        if (bar._fit) return;
+        const fit = () => {
+            delete bar.dataset.tight;
+            const shown = [...bar.children].filter((c) => c.checkVisibility());
+            const [a, z] = [shown[0], shown.at(-1)];
+            if (shown.length > 1 && z.offsetTop >= a.offsetTop + a.offsetHeight) bar.dataset.tight = '';
+        };
+        bar._fit = fit;
+        new ResizeObserver(fit).observe(bar.parentElement);
+        bar.addEventListener('ui-change', fit);
+        document.fonts.ready.then(fit);
     },
 
     scrollSeen: new IntersectionObserver((entries) => entries.forEach((e) => {

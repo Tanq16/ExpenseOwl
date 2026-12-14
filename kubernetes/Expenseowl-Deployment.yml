@@ -8,7 +8,7 @@ spec:
   selector:
     matchLabels:
       app: expenseowl
-  replicas: 1 
+  replicas: 1
   template:
     metadata:
       labels:
@@ -16,16 +16,25 @@ spec:
     spec:
       containers:
       - name: expenseowl
-        image: tanq16/expenseowl:main
+        image: tanq16/expenseowl:latest
         imagePullPolicy: Always
         ports:
         - containerPort: 8080
           name: expenseowl-port
-        envFrom:
-        - configMapRef:
-            name: expenseowl-config
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
         volumeMounts:
-        - mountPath: "/app/data"
+        - mountPath: "/data"
           name: expenseowl-vol
       volumes:
       - name: expenseowl-vol

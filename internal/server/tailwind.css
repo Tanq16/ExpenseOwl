@@ -1,0 +1,39 @@
+@import "tailwindcss" source("./static");
+@source not "./static/js";
+@source inline("{aria-checked:,}{bg,text}-{rosewater,flamingo,pink,mauve,red,maroon,peach,yellow,green,teal,sky,sapphire,blue,lavender,overlay0}{,/10,/15}");
+
+@theme inline {
+  --color-rosewater: var(--ctp-rosewater); --color-flamingo: var(--ctp-flamingo);
+  --color-pink: var(--ctp-pink);           --color-mauve: var(--ctp-mauve);
+  --color-red: var(--ctp-red);             --color-maroon: var(--ctp-maroon);
+  --color-peach: var(--ctp-peach);         --color-yellow: var(--ctp-yellow);
+  --color-green: var(--ctp-green);         --color-teal: var(--ctp-teal);
+  --color-sky: var(--ctp-sky);             --color-sapphire: var(--ctp-sapphire);
+  --color-blue: var(--ctp-blue);           --color-lavender: var(--ctp-lavender);
+  --color-text: var(--ctp-text);           --color-subtext1: var(--ctp-subtext1);
+  --color-subtext0: var(--ctp-subtext0);   --color-overlay2: var(--ctp-overlay2);
+  --color-overlay1: var(--ctp-overlay1);   --color-overlay0: var(--ctp-overlay0);
+  --color-surface2: var(--ctp-surface2);   --color-surface1: var(--ctp-surface1);
+  --color-surface0: var(--ctp-surface0);   --color-base: var(--ctp-base);
+  --color-mantle: var(--ctp-mantle);       --color-crust: var(--ctp-crust);
+}
+@theme {
+  --font-sans: 'Inter', sans-serif;
+  --font-display: 'Google Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --font-mono--font-feature-settings: "calt" 0;
+  --breakpoint-3xl: 120rem;
+}
+@custom-variant hover {
+  @media (hover: hover) { &:hover { @slot; } }
+  &:active { @slot; }
+}
+@custom-variant folded {
+  @media (width < 40rem) { @slot; }
+  &:where([data-tight] *) { @slot; }
+}
+@layer base {
+  button:not(:disabled), [role="button"], [role="option"], a[href], summary { cursor: pointer; }
+  button, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [role="tab"], summary, #nav a { user-select: none; -webkit-user-select: none; }
+  [data-scroll] { overscroll-behavior: contain; }
+}

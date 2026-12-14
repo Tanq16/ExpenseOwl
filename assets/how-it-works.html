@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ExpenseOwl - how it works</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Google+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/lucide@1.77.0/dist/umd/lucide.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
+<style>
+  :root, .dark {
+    color-scheme: dark;
+    --ctp-rosewater: #f5e0dc; --ctp-flamingo: #f2cdcd; --ctp-pink: #f5c2e7;
+    --ctp-mauve: #cba6f7;     --ctp-red: #f38ba8;      --ctp-maroon: #eba0ac;
+    --ctp-peach: #fab387;     --ctp-yellow: #f9e2af;   --ctp-green: #a6e3a1;
+    --ctp-teal: #94e2d5;      --ctp-sky: #89dceb;      --ctp-sapphire: #74c7ec;
+    --ctp-blue: #89b4fa;      --ctp-lavender: #b4befe; --ctp-text: #cdd6f4;
+    --ctp-subtext1: #bac2de;  --ctp-subtext0: #a6adc8; --ctp-overlay2: #9399b2;
+    --ctp-overlay1: #7f849c;  --ctp-overlay0: #6c7086; --ctp-surface2: #585b70;
+    --ctp-surface1: #45475a;  --ctp-surface0: #313244; --ctp-base: #1e1e2e;
+    --ctp-mantle: #181825;    --ctp-crust: #11111b;
+  }
+</style>
+<style type="text/tailwindcss">
+  @theme inline {
+    --color-rosewater: var(--ctp-rosewater); --color-flamingo: var(--ctp-flamingo);
+    --color-pink: var(--ctp-pink);           --color-mauve: var(--ctp-mauve);
+    --color-red: var(--ctp-red);             --color-maroon: var(--ctp-maroon);
+    --color-peach: var(--ctp-peach);         --color-yellow: var(--ctp-yellow);
+    --color-green: var(--ctp-green);         --color-teal: var(--ctp-teal);
+    --color-sky: var(--ctp-sky);             --color-sapphire: var(--ctp-sapphire);
+    --color-blue: var(--ctp-blue);           --color-lavender: var(--ctp-lavender);
+    --color-text: var(--ctp-text);           --color-subtext1: var(--ctp-subtext1);
+    --color-subtext0: var(--ctp-subtext0);   --color-overlay2: var(--ctp-overlay2);
+    --color-overlay1: var(--ctp-overlay1);   --color-overlay0: var(--ctp-overlay0);
+    --color-surface2: var(--ctp-surface2);   --color-surface1: var(--ctp-surface1);
+    --color-surface0: var(--ctp-surface0);   --color-base: var(--ctp-base);
+    --color-mantle: var(--ctp-mantle);       --color-crust: var(--ctp-crust);
+  }
+  @theme {
+    --font-sans: 'Inter', sans-serif;
+    --font-display: 'Google Sans', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --font-mono--font-feature-settings: "calt" 0;
+  }
+</style>
+</head>
+<body class="m-0 flex flex-col items-start gap-12 bg-crust p-12 font-sans antialiased">
+  <figure id="how-it-works" class="m-0 flex w-[1600px] flex-col gap-10 rounded-[28px] bg-crust p-12">
+    <header class="flex flex-col gap-2">
+      <h1 class="m-0 font-display text-[42px] font-medium tracking-tight text-text">How ExpenseOwl holds your money</h1>
+      <p class="m-0 text-[19px] text-mauve">Ledgers per person or household, every currency kept as its own account</p>
+    </header>
+
+    <div class="grid grid-cols-[240px_64px_1fr_96px_260px] items-center">
+      <section class="flex flex-col gap-4">
+        <article class="flex h-[120px] flex-col justify-center gap-2 rounded-3xl bg-mantle px-5">
+          <h2 class="m-0 flex items-center gap-2.5 font-display text-[21px] font-medium text-text"><i data-lucide="pencil-line" class="size-6 text-overlay1"></i>Add by hand</h2>
+          <p class="m-0 text-[17px] text-subtext1">One entry or a batch</p>
+        </article>
+        <article class="flex h-[120px] flex-col justify-center gap-2 rounded-3xl bg-mantle px-5">
+          <h2 class="m-0 flex items-center gap-2.5 font-display text-[21px] font-medium text-text"><i data-lucide="file-up" class="size-6 text-overlay1"></i>CSV import</h2>
+          <p class="m-0 text-[17px] leading-snug text-subtext1">v4, Actual, Firefly III, YNAB, Mint</p>
+        </article>
+        <article class="flex h-[120px] flex-col justify-center gap-2 rounded-3xl bg-mantle px-5">
+          <h2 class="m-0 flex items-center gap-2.5 font-display text-[21px] font-medium text-text"><i data-lucide="archive-restore" class="size-6 text-overlay1"></i>ZIP restore</h2>
+          <p class="m-0 text-[17px] text-subtext1">Full backup with receipts</p>
+        </article>
+        <article class="flex h-[120px] flex-col justify-center gap-2 rounded-3xl bg-mantle px-5">
+          <h2 class="m-0 flex items-center gap-2.5 font-display text-[21px] font-medium text-text"><i data-lucide="key-round" class="size-6 text-overlay1"></i>Agent tokens</h2>
+          <p class="m-0 text-[17px] text-subtext1">Scripts over the API</p>
+        </article>
+      </section>
+
+      <svg viewBox="0 0 64 528" class="h-[528px] w-full text-overlay1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 60 C 34 60, 30 264, 58 264"/>
+        <path d="M4 196 C 34 196, 30 264, 58 264"/>
+        <path d="M4 332 C 34 332, 30 264, 58 264"/>
+        <path d="M4 468 C 34 468, 30 264, 58 264"/>
+        <path d="M52 259l6 5-6 5"/>
+      </svg>
+
+      <section class="flex flex-col gap-5 rounded-[28px] border-2 border-dashed border-surface1 p-6">
+        <p class="m-0 flex items-center gap-2 text-[14px] text-overlay1"><i data-lucide="server" class="size-4"></i>One instance, accounts created by the admin</p>
+
+        <article class="flex flex-col rounded-3xl bg-mantle">
+          <header class="flex items-center gap-3 border-b border-surface1 px-5 py-4">
+            <i data-lucide="house" class="size-6 text-overlay1"></i>
+            <h2 class="m-0 font-display text-[21px] font-medium text-text">Household</h2>
+            <span class="rounded-full bg-mauve/15 px-3 py-0.5 text-[14px] font-medium text-mauve">Shared</span>
+            <span class="ml-auto flex -space-x-1.5">
+              <span class="grid size-7 place-items-center rounded-full bg-pink/15 text-[13px] font-semibold text-pink ring-2 ring-mantle">A</span>
+              <span class="grid size-7 place-items-center rounded-full bg-teal/15 text-[13px] font-semibold text-teal ring-2 ring-mantle">B</span>
+            </span>
+          </header>
+          <div class="grid grid-cols-[1fr_128px_1fr] items-center p-5">
+            <div class="flex flex-col gap-3">
+            <div class="flex flex-wrap items-center gap-2 rounded-2xl bg-surface0 px-4 py-3">
+              <i data-lucide="settings" class="size-4 text-overlay1"></i>
+              <span class="mr-1 text-[17px] text-subtext1">Settings</span>
+              <span class="rounded-full bg-surface1 px-2.5 py-0.5 font-mono text-[15px] text-subtext1">default USD</span>
+              <span class="rounded-full bg-surface1 px-2.5 py-0.5 font-mono text-[15px] text-subtext1">cycle day 25</span>
+              <span class="rounded-full bg-surface1 px-2.5 py-0.5 font-mono text-[15px] text-subtext1">categories</span>
+            </div>
+
+            <div class="flex flex-col gap-2 rounded-2xl bg-surface0 px-4 py-3">
+              <span class="flex items-center gap-2 text-[17px] text-subtext1"><i data-lucide="repeat" class="size-4 text-overlay1"></i>Recurring rules</span>
+              <div class="flex items-center gap-3 text-[17px] text-text">Rent<span class="rounded-full bg-surface1 px-2.5 py-0.5 font-mono text-[15px] text-subtext1">monthly</span><span class="ml-auto font-mono text-[15px] tabular-nums">$1,800.00</span></div>
+              <div class="flex items-center gap-3 text-[17px] text-text">Salary<span class="rounded-full bg-surface1 px-2.5 py-0.5 font-mono text-[15px] text-subtext1">monthly</span><span class="ml-auto font-mono text-[15px] tabular-nums">+$5,200.00</span></div>
+            </div>
+            </div>
+
+            <div class="flex flex-col items-center gap-1 px-3 text-[13px] text-overlay1">
+              <span class="whitespace-nowrap">added up to today</span>
+              <svg viewBox="0 0 72 12" class="w-full" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h66M62 1l6 5-6 5"/></svg>
+            </div>
+
+            <div class="flex flex-col gap-2.5 rounded-2xl bg-surface0 px-4 py-3">
+              <span class="flex items-center gap-2 text-[17px] text-subtext1"><i data-lucide="receipt-text" class="size-4 text-overlay1"></i>Transactions</span>
+              <div class="flex items-center gap-3 text-[17px] text-text"><span class="grid size-6 place-items-center rounded-full bg-pink/15 text-[12px] font-semibold text-pink">A</span>Rent<i data-lucide="repeat" class="size-4 text-overlay1"></i><span class="ml-auto font-mono text-[15px] tabular-nums">$1,800.00</span></div>
+              <div class="flex items-center gap-3 text-[17px] text-text"><span class="grid size-6 place-items-center rounded-full bg-teal/15 text-[12px] font-semibold text-teal">B</span>Salary<i data-lucide="repeat" class="size-4 text-overlay1"></i><span class="ml-auto font-mono text-[15px] tabular-nums">+$5,200.00</span></div>
+              <div class="flex items-center gap-3 text-[17px] text-text"><span class="grid size-6 place-items-center rounded-full bg-teal/15 text-[12px] font-semibold text-teal">B</span>Train pass<span class="ml-auto font-mono text-[15px] tabular-nums">&euro;89.00</span></div>
+              <div class="flex items-center gap-3 text-[17px] text-text"><span class="grid size-6 place-items-center rounded-full bg-pink/15 text-[12px] font-semibold text-pink">A</span>Groceries<i data-lucide="paperclip" class="size-4 text-overlay1"></i><span class="ml-auto font-mono text-[15px] tabular-nums">&#8377;4,250.00</span></div>
+            </div>
+          </div>
+        </article>
+
+        <div class="grid grid-cols-2 gap-4">
+          <article class="flex flex-col rounded-3xl bg-mantle">
+            <header class="flex items-center gap-3 border-b border-surface1 px-5 py-4">
+              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-pink/15 text-[13px] leading-none font-semibold text-pink">A</span>
+              <h2 class="m-0 font-display text-[21px] font-medium text-text">Alice</h2>
+              <span class="ml-auto rounded-full bg-surface0 px-3 py-0.5 text-[14px] text-subtext1">Personal</span>
+            </header>
+            <div class="flex flex-wrap gap-2 p-5">
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="settings" class="size-4 text-overlay1"></i>Settings</span>
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="repeat" class="size-4 text-overlay1"></i>Recurring rules</span>
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="receipt-text" class="size-4 text-overlay1"></i>Transactions</span>
+            </div>
+          </article>
+          <article class="flex flex-col rounded-3xl bg-mantle">
+            <header class="flex items-center gap-3 border-b border-surface1 px-5 py-4">
+              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-teal/15 text-[13px] leading-none font-semibold text-teal">B</span>
+              <h2 class="m-0 font-display text-[21px] font-medium text-text">Bob</h2>
+              <span class="ml-auto rounded-full bg-surface0 px-3 py-0.5 text-[14px] text-subtext1">Personal</span>
+            </header>
+            <div class="flex flex-wrap gap-2 p-5">
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="settings" class="size-4 text-overlay1"></i>Settings</span>
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="repeat" class="size-4 text-overlay1"></i>Recurring rules</span>
+              <span class="flex items-center gap-1.5 rounded-full bg-surface0 px-3 py-1 text-[15px] text-subtext1"><i data-lucide="receipt-text" class="size-4 text-overlay1"></i>Transactions</span>
+            </div>
+          </article>
+        </div>
+        <p class="m-0 text-[14px] leading-snug text-overlay1">Personal accounts work like Household, kept separate for one member.</p>
+      </section>
+
+      <div class="flex flex-col items-center gap-1 px-2 text-[13px] text-overlay1">
+        <span class="whitespace-nowrap">per currency</span>
+        <svg viewBox="0 0 72 12" class="w-full" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h66M62 1l6 5-6 5"/></svg>
+      </div>
+
+      <section class="flex flex-col gap-3">
+      <article class="flex flex-col rounded-3xl bg-mantle">
+        <h2 class="m-0 flex items-center gap-2.5 border-b border-surface1 px-5 py-4 font-display text-[21px] font-medium text-text"><i data-lucide="chart-pie" class="size-6 text-overlay1"></i>Overview</h2>
+        <div class="flex flex-col gap-3 p-5">
+          <span class="flex items-center gap-2 text-[17px] text-subtext1"><i data-lucide="wallet" class="size-4 text-overlay1"></i>Currency accounts</span>
+          <div class="flex flex-col gap-0.5 rounded-2xl bg-surface0 px-4 py-3"><span class="flex items-baseline gap-2"><span class="font-mono text-[15px] text-text">USD</span><span class="text-[14px] text-overlay1">US Dollar</span></span><span class="font-mono text-[15px] tabular-nums text-subtext1">net +$3,400.00</span></div>
+          <div class="flex flex-col gap-0.5 rounded-2xl bg-surface0 px-4 py-3"><span class="flex items-baseline gap-2"><span class="font-mono text-[15px] text-text">EUR</span><span class="text-[14px] text-overlay1">Euro</span></span><span class="font-mono text-[15px] tabular-nums text-subtext1">net -&euro;89.00</span></div>
+          <div class="flex flex-col gap-0.5 rounded-2xl bg-surface0 px-4 py-3"><span class="flex items-baseline gap-2"><span class="font-mono text-[15px] text-text">INR</span><span class="text-[14px] text-overlay1">Indian Rupee</span></span><span class="font-mono text-[15px] tabular-nums text-subtext1">net -&#8377;4,250.00</span></div>
+        </div>
+      </article>
+      <p class="m-0 px-2 text-[14px] leading-snug text-overlay1">Each currency keeps its own totals and is viewed on its own. Amounts are never mixed or converted.</p>
+      </section>
+    </div>
+  </figure>
+  <script>lucide.createIcons();</script>
+</body>
+</html>

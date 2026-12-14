@@ -8,6 +8,11 @@
 
 ---
 
+> [!NOTE]
+> ExpenseOwl 5 is a ground-up rewrite and does not read v4 data directly. To move from 4.x, use **Export to CSV** in the v4 Settings, then load that file through **Guided Import** in the v5 Settings with the **ExpenseOwl v4** preset.
+>
+> Recurring rules are not transferred. Default currency and billing cycle start day are set again in Settings.
+
 ExpenseOwl is a self-hosted expense and cashflow tracker shipped as a single Go binary with an embedded web interface and plain JSON file storage.
 
 It exists to track spending, income, and recurring bills quickly on a homelab or laptop with zero external requests. It is not a double-entry accounting suite or an envelope budgeting app.
@@ -23,6 +28,8 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 - **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, next due dates, per-month expense and income totals, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
 - **Guided import and full backup**: CSV import with column mapping, duplicate skipping, and presets for ExpenseOwl v4, Actual Budget, Firefly III, YNAB, and Mint. Imported categories join the category list or optionally replace it. Exports cover CSV and full ZIP backup/restore.
 - **Self-contained UI and PWA**: Catppuccin Mocha dark theme with opt-in Light mode, self-hosted fonts and icons, and installable PWA support.
+
+<img src="assets/how-it-works.png" alt="How ExpenseOwl organizes sources, shared and personal accounts, recurring rules, and per-currency totals" width="100%" />
 
 ## Screenshots
 

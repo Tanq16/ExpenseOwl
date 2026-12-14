@@ -154,7 +154,7 @@ async function saveConfig(patch) {
         state.config = await api.patch(spaceUrl('/config'), patch);
         return true;
     } catch (err) {
-        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
         return false;
     }
 }
@@ -231,7 +231,7 @@ function tagField(host, source) {
             });
         }
         const list = pop.querySelector('ul');
-        list.innerHTML = shown.map((t, i) => `<li role="option" aria-selected="${i === active}" data-index="${i}" data-tag-option="${ui.esc(t)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}"><i data-lucide="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate font-mono">${ui.esc(t)}</span></li>`).join('');
+        list.innerHTML = shown.map((t, i) => `<li role="option" aria-selected="${i === active}" data-index="${i}" data-tag-option="${ui.esc(t)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}"><i data-icon="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate font-mono">${ui.esc(t)}</span></li>`).join('');
         ui.icons(list);
         list.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
     };
@@ -272,7 +272,7 @@ async function confirmDeleteTransaction(tx) {
     try {
         await api.del(spaceUrl(`/transactions/${tx.id}`));
     } catch (err) {
-        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
         return false;
     }
     ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
@@ -419,11 +419,11 @@ const reader = {
 
     load() {
         reader.modules ||= (async () => {
-            const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${PDFJS}/web/pdf_viewer.css` });
-            document.head.append(link);
+            const css = ui.load(`${PDFJS}/web/pdf_viewer.css`);
             const lib = await import(`${PDFJS}/build/pdf.min.mjs`);
             lib.GlobalWorkerOptions.workerSrc = `${PDFJS}/build/pdf.worker.min.mjs`;
             const viewer = await import(`${PDFJS}/web/pdf_viewer.mjs`);
+            await css;
             return { lib, viewer };
         })().catch((err) => {
             reader.modules = null;
@@ -505,7 +505,7 @@ const reader = {
     renderFit(root, preset) {
         const b = root.querySelector('[data-action="reader-fit"]');
         const width = preset === 'page-width';
-        b.innerHTML = `<i data-lucide="${width ? 'move-vertical' : 'move-horizontal'}" class="size-4"></i>`;
+        b.innerHTML = `<i data-icon="${width ? 'move-vertical' : 'move-horizontal'}" class="size-4"></i>`;
         b.dataset.tip = width ? 'Fit page' : 'Fit to width';
         b.setAttribute('aria-label', b.dataset.tip);
         ui.icons(b);
@@ -543,7 +543,7 @@ function openAttachment(id, mime, name) {
 }
 
 function rowCheck(checked, label, attrs) {
-    return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}"><span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-lucide="check" class="size-3.5" stroke-width="3"></i>' : ''}</span></button>`;
+    return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}"><span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-icon="check" class="size-3.5" stroke-width="3"></i>' : ''}</span></button>`;
 }
 
 function cycleBar(cycle, allDates) {
@@ -606,14 +606,14 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         const items = [
             ...existingAttachments.map((a) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
-                    <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
+                    <i data-icon="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
                     <button type="button" data-att-open="${ui.esc(a.id)}" data-att-mime="${ui.esc(a.mimeType)}" data-att-name="${ui.esc(a.filename)}" class="min-w-0 flex-1 ${ui.cls.rowText} rounded-lg text-left text-text hover:text-blue ${ui.cls.focus}">${ui.esc(a.filename)}</button>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-att-del="${ui.esc(a.id)}"` })}
                 </li>`),
             ...pendingFiles.map((f, idx) => `
                 <li class="flex items-center gap-2 rounded-xl bg-surface0/50 px-3 py-2 text-xs">
-                    <i data-lucide="${f.type === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-blue"></i>
+                    <i data-icon="${f.type === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-blue"></i>
                     <span class="min-w-0 flex-1 ${ui.cls.rowText} text-text">${ui.esc(f.name)}</span>
                     <span class="font-mono text-overlay1">${Math.max(1, Math.round(f.size / 1024))} KB</span>
                     ${ui.iconButton('x', { tip: 'Remove', size: 'sm', variant: 'danger', attrs: `data-pending-del="${idx}"` })}
@@ -685,7 +685,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 for (const rawFile of value) {
                     const file = await compressImageIfNeeded(rawFile);
                     if (file.size > 10 * 1024 * 1024) {
-                        ui.toast(`${file.name} exceeds 10 MB limit`, { tone: 'red', icon: 'alert-circle' });
+                        ui.toast(`${file.name} exceeds 10 MB limit`, { tone: 'red', icon: 'circle-alert' });
                         continue;
                     }
                     if (isEdit && savedTx) {
@@ -700,7 +700,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 }
                 refreshAtts();
             } catch (err) {
-                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
             } finally {
                 ui.cursor.progress(false);
             }
@@ -727,7 +727,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 refreshAtts();
                 ui.toast('Attachment removed', { tone: 'neutral', icon: 'trash-2' });
             } catch (err) {
-                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
             }
             return;
         }
@@ -815,7 +815,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             }
             onSaved ? onSaved() : app.refresh();
         } catch (err) {
-            ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+            ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
         }
     });
 }
@@ -823,7 +823,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
 function openTransactionDetail(tx) {
     const atts = (tx.attachments || []).map((a) => `
         <li class="flex items-center gap-3 rounded-2xl bg-surface0/50 px-3 py-2.5 text-sm">
-            <i data-lucide="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
+            <i data-icon="${a.mimeType === 'application/pdf' ? 'file-text' : 'image'}" class="size-4 shrink-0 text-mauve"></i>
             <span class="min-w-0 flex-1 ${ui.cls.rowText} text-text">${ui.esc(a.filename)}</span>
             <span class="font-mono text-xs text-overlay1">${Math.max(1, Math.round(a.size / 1024))} KB</span>
             ${ui.button('Open', { size: 'sm', variant: 'secondary', attrs: `data-det-open="${ui.esc(a.id)}" data-det-mime="${ui.esc(a.mimeType)}" data-det-name="${ui.esc(a.filename)}"` })}
@@ -967,7 +967,7 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             m.close();
             onSaved ? onSaved() : app.refresh();
         } catch (err) {
-            ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+            ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
         }
     });
 }
@@ -1119,7 +1119,7 @@ function openImportModal() {
             if (!file) return;
             const rows = ui.csv.parse(await file.text());
             if (rows.length < 2) {
-                ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'alert-circle' });
+                ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'circle-alert' });
                 return;
             }
             parsedHeaders = rows[0].map((h) => h.trim());
@@ -1154,7 +1154,7 @@ function openImportModal() {
                 app.refresh();
             } catch (err) {
                 goBtn.disabled = false;
-                ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
             }
         }
     });
@@ -1228,8 +1228,8 @@ const pages = {
                             <span class="flex items-center gap-1.5">
                                 ${userAvatar(tx.userId, 'size-6 text-xs')}
                                 <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
-                                ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
-                                ${tx.attachments?.length ? '<i data-lucide="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
+                                ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
+                                ${tx.attachments?.length ? '<i data-icon="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
                             </span>
                             <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
                         </span>
@@ -1248,7 +1248,7 @@ const pages = {
                         <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
                         ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
                             <div class="min-w-0">
-                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
                                 <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
                             </div>
                             <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
@@ -1260,7 +1260,7 @@ const pages = {
                 const hasChart = isCycle ? expCats.length : data.series.length;
                 const chartHtml = hasChart
                     ? `<div class="relative ${isCycle ? 'h-56' : 'h-72'} w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>`
-                    : ui.empty({ icon: isCycle ? 'pie-chart' : 'chart-line', title: isCycle ? 'No expenses to chart' : 'No data for this period', fill: false });
+                    : ui.empty({ icon: isCycle ? 'chart-pie' : 'chart-line', title: isCycle ? 'No expenses to chart' : 'No data for this period', fill: false });
 
                 const body = el.querySelector('[data-overview-body]');
                 body.innerHTML = `
@@ -1287,8 +1287,26 @@ const pages = {
                     </div>`;
                 ui.icons(body);
 
+                body.onclick = (e) => {
+                    const txBtn = e.target.closest('[data-ov-tx]');
+                    if (txBtn) {
+                        const tx = data.recent.find((t) => t.id === txBtn.dataset.ovTx);
+                        if (tx) openTransactionDetail(tx);
+                        return;
+                    }
+                    const catBtn = e.target.closest('[data-ov-cat]');
+                    if (catBtn) {
+                        state.txView.category = catBtn.dataset.ovCat;
+                        state.txView.allDates = !isCycle;
+                        location.hash = '#/transactions';
+                    }
+                };
+
                 destroyCharts();
                 const canvas = body.querySelector('[data-ov-chart]');
+                if (!canvas) return;
+                await ui.load('/static/js/chart.umd.js');
+                if (!canvas.isConnected) return;
                 const tooltip = {
                     backgroundColor: ctp('crust'),
                     titleColor: ctp('text'),
@@ -1296,7 +1314,7 @@ const pages = {
                     borderColor: ctp('surface1'),
                     borderWidth: 1,
                 };
-                if (canvas && isCycle) {
+                if (isCycle) {
                     state.charts.push(new Chart(canvas, {
                         type: 'doughnut',
                         data: {
@@ -1319,7 +1337,7 @@ const pages = {
                             },
                         },
                     }));
-                } else if (canvas) {
+                } else {
                     state.charts.push(new Chart(canvas, {
                         type: 'bar',
                         data: {
@@ -1345,21 +1363,6 @@ const pages = {
                         },
                     }));
                 }
-
-                body.onclick = (e) => {
-                    const txBtn = e.target.closest('[data-ov-tx]');
-                    if (txBtn) {
-                        const tx = data.recent.find((t) => t.id === txBtn.dataset.ovTx);
-                        if (tx) openTransactionDetail(tx);
-                        return;
-                    }
-                    const catBtn = e.target.closest('[data-ov-cat]');
-                    if (catBtn) {
-                        state.txView.category = catBtn.dataset.ovCat;
-                        state.txView.allDates = !isCycle;
-                        location.hash = '#/transactions';
-                    }
-                };
             };
 
             el.addEventListener('ui-change', (e) => {
@@ -1479,7 +1482,7 @@ const pages = {
                 if (tags.length === 1) return '<li class="px-3 py-4 text-center text-sm text-overlay1">No tags yet</li>';
                 return tags.map((t) => {
                     const on = t.value === tv.tag;
-                    return `<li role="option" aria-selected="${on}" data-txf-tag="${ui.esc(t.value)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-surface0 ${on ? 'text-text' : 'text-subtext0'}"><i data-lucide="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate ${t.value ? 'font-mono' : ''}">${ui.esc(t.label)}</span>${on ? '<i data-lucide="check" class="size-4 shrink-0 text-mauve"></i>' : ''}</li>`;
+                    return `<li role="option" aria-selected="${on}" data-txf-tag="${ui.esc(t.value)}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-surface0 ${on ? 'text-text' : 'text-subtext0'}"><i data-icon="tag" class="size-4 shrink-0 text-overlay1"></i><span class="min-w-0 flex-1 truncate ${t.value ? 'font-mono' : ''}">${ui.esc(t.label)}</span>${on ? '<i data-icon="check" class="size-4 shrink-0 text-mauve"></i>' : ''}</li>`;
                 }).join('');
             };
             const openFilterPop = (anchor) => {
@@ -1603,8 +1606,8 @@ const pages = {
                                     <span class="flex items-center gap-1.5">
                                         ${userAvatar(tx.userId, 'size-6 text-xs')}
                                         <span class="min-w-0 font-medium text-text wrap-anywhere">${ui.esc(tx.name)}</span>
-                                        ${tx.recurringId ? '<i data-lucide="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
-                                        ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-lucide="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
+                                        ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
+                                        ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-icon="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
                                     </span>
                                     ${tx.notes ? `<span class="mt-0.5 block w-0 min-w-full truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
                                     <span class="mt-0.5 block text-xs text-overlay1 md:hidden"><span class="sm:hidden">${ui.esc(tx.category)} · </span>${fmtLocalDate(tx.date)}</span>
@@ -1671,7 +1674,7 @@ const pages = {
                         fetchAndDraw();
                     } catch (err) {
                         apply.disabled = false;
-                        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
                     }
                 });
             };
@@ -1952,7 +1955,7 @@ const pages = {
                         ui.toast(`Restored ${res.imported} transactions from backup`, { tone: 'green', icon: 'circle-check' });
                         app.refresh();
                     } catch (err) {
-                        ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
                     }
                 }
             });
@@ -1982,7 +1985,7 @@ const pages = {
                     Object.assign(document.createElement('a'), { href: url, download: 'expenseowl-backup.zip' }).click();
                     URL.revokeObjectURL(url);
                 } catch (err) {
-                    ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                    ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
                 } finally {
                     b.disabled = false;
                     ui.cursor.progress(false);
@@ -2137,7 +2140,9 @@ const app = {
         ui.popover.close();
         ui.tooltip.hide();
         el.innerHTML = page.render();
-        page.mount?.(el);
+        Promise.resolve(page.mount?.(el)).catch((err) => {
+            if (err.status !== 401) ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+        });
         app.renderNav();
         ui.icons(el);
     },
@@ -2181,7 +2186,7 @@ const app = {
         nav.innerHTML = Object.entries(pages).filter(([, p]) => p.nav && Boolean(p.admin) === isAdmin).map(([key, p]) => {
             const on = app.current === key;
             const [label, icon] = p.nav;
-            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-lucide="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
+            return `<a href="#/${key}" draggable="false" class="flex h-9 items-center gap-2 rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-4 ${on ? 'bg-surface0 text-text' : 'text-overlay1 hover:text-text'}" ${on ? 'aria-current="page"' : `data-tip="${ui.esc(label)}" data-tip-collapse data-tip-side="bottom"`}><i data-icon="${icon}" class="size-4 ${on ? 'text-mauve' : ''}"></i><span data-label class="${on ? 'max-sm:hidden' : 'max-xl:hidden'}">${ui.esc(label)}</span></a>`;
         }).join('');
         ui.icons(nav);
     },

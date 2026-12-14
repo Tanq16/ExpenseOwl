@@ -144,7 +144,7 @@ const authUI = {
                 try {
                     data = await api.post('/api/auth/mfa', {});
                 } catch (err) {
-                    ui.toast(err.message, { tone: 'red', icon: 'alert-circle' });
+                    ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
                     return;
                 } finally {
                     ui.cursor.busy(false);
@@ -727,7 +727,7 @@ const authUI = {
                                     ${sp.members.map((m) => `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface0 ${shared ? 'pr-1' : 'pr-2.5'} py-1 pl-1 text-xs font-medium text-text">
                                         ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
                                         <span>${ui.esc(m.username)}</span>
-                                        ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red ${ui.cls.focus}"><i data-lucide="x" class="size-3"></i></button>` : ''}
+                                        ${shared ? `<button type="button" aria-label="Remove ${ui.esc(m.username)}" data-sp-rm-mem="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-uname="${ui.esc(m.username)}" class="grid size-5 place-items-center rounded-full text-overlay1 hover:bg-surface1 hover:text-red ${ui.cls.focus}"><i data-icon="x" class="size-3"></i></button>` : ''}
                                     </span>`).join('')}
                                 </div>
                             </section>

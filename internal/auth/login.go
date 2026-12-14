@@ -7,14 +7,14 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 func (a *Auth) HandleSetupStatus(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Lock()
 	pending := a.setupToken != ""
 	a.mu.Unlock()
-	httpjson.Write(w, r, http.StatusOK, map[string]bool{"pending": pending})
+	respond.JSON(w, r, http.StatusOK, map[string]bool{"pending": pending})
 }
 
 func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -24,7 +24,7 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Token = strings.TrimSpace(in.Token)
@@ -34,20 +34,20 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 	stored := a.setupToken
 	a.mu.Unlock()
 	if stored == "" {
-		replyError(w, r, http.StatusForbidden, "Setup is already complete")
+		respond.Error(w, r, http.StatusForbidden, "Setup is already complete")
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(in.Token), []byte(stored)) != 1 {
 		a.event(r, "login.failure", in.Username, "invalid setup token")
-		replyError(w, r, http.StatusForbidden, "Invalid setup token")
+		respond.Error(w, r, http.StatusForbidden, "Invalid setup token")
 		return
 	}
 	if msg := a.validateUsername(in.Username); msg != "" {
-		replyError(w, r, http.StatusBadRequest, msg)
+		respond.Error(w, r, http.StatusBadRequest, msg)
 		return
 	}
 	if msg := validatePassword(in.Password); msg != "" {
-		replyError(w, r, http.StatusBadRequest, msg)
+		respond.Error(w, r, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -55,19 +55,19 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 	if err := a.hashed(r.Context(), func() {
 		pwHash = hashPassword(in.Password)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
 	a.mu.Lock()
 	if a.setupToken == "" || subtle.ConstantTimeCompare([]byte(in.Token), []byte(a.setupToken)) != 1 {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusForbidden, "Setup is already complete")
+		respond.Error(w, r, http.StatusForbidden, "Setup is already complete")
 		return
 	}
 	if a.findUserByUsernameLocked(in.Username) != nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusConflict, "That username already exists")
+		respond.Error(w, r, http.StatusConflict, "That username already exists")
 		return
 	}
 	u := &User{
@@ -92,7 +92,7 @@ func (a *Auth) HandleSetup(w http.ResponseWriter, r *http.Request, _ Access) {
 	a.mu.Unlock()
 
 	a.event(r, "setup.completed", u.Username, "")
-	httpjson.Write(w, r, http.StatusOK, map[string]any{
+	respond.JSON(w, r, http.StatusOK, map[string]any{
 		"id":       u.ID,
 		"username": u.Username,
 		"admin":    u.Admin,
@@ -131,7 +131,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
@@ -153,18 +153,18 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 		}
 		ok, stale = checkPassword(phc, in.Password)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
 	if id == "" {
 		a.failed(r, "", in.Username, "unknown user")
-		replyError(w, r, http.StatusUnauthorized, "Wrong username or password")
+		respond.Error(w, r, http.StatusUnauthorized, "Wrong username or password")
 		return
 	}
 	if !ok {
 		a.failed(r, id, in.Username, "wrong password")
-		replyError(w, r, http.StatusUnauthorized, "Wrong username or password")
+		respond.Error(w, r, http.StatusUnauthorized, "Wrong username or password")
 		return
 	}
 
@@ -173,7 +173,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 		if err := a.hashed(r.Context(), func() {
 			rehash = hashPassword(in.Password)
 		}); err != nil {
-			replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+			respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 			return
 		}
 	}
@@ -182,14 +182,14 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 	u = a.users[id]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusUnauthorized, "Wrong username or password")
+		respond.Error(w, r, http.StatusUnauthorized, "Wrong username or password")
 		return
 	}
 	if u.Locked {
 		name := u.Username
 		a.mu.Unlock()
 		a.event(r, "login.failure", name, "account locked")
-		replyError(w, r, http.StatusForbidden, "This account is locked. Ask the admin to reset your password.")
+		respond.Error(w, r, http.StatusForbidden, "This account is locked. Ask the admin to reset your password.")
 		return
 	}
 	prevHash := u.PasswordHash
@@ -223,7 +223,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 		}
 		a.mu.Unlock()
 		a.event(r, "login.success", name, "")
-		httpjson.Write(w, r, http.StatusOK, map[string]string{"next": "done"})
+		respond.JSON(w, r, http.StatusOK, map[string]string{"next": "done"})
 		return
 	}
 
@@ -249,7 +249,7 @@ func (a *Auth) HandleLogin(w http.ResponseWriter, r *http.Request, _ Access) {
 	if needCode {
 		next = "code"
 	}
-	httpjson.Write(w, r, http.StatusOK, map[string]string{"next": next})
+	respond.JSON(w, r, http.StatusOK, map[string]string{"next": next})
 }
 
 func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -257,14 +257,14 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		Code string `json:"code"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Code = strings.TrimSpace(in.Code)
 
 	c, err := r.Cookie(a.cfg.App + "_login")
 	if err != nil || c.Value == "" {
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	hash := digest(c.Value)
@@ -275,7 +275,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		delete(a.logins, hash)
 		a.mu.Unlock()
 		a.cookie(w, "_login", "", -time.Second)
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	u := a.users[p.userID]
@@ -283,7 +283,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		delete(a.logins, hash)
 		a.mu.Unlock()
 		a.cookie(w, "_login", "", -time.Second)
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	prevStep := u.TOTPLastStep
@@ -299,7 +299,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 			a.cookie(w, "_login", "", -time.Second)
 		}
 		a.failed(r, id, name, "wrong code")
-		httpjson.Write(w, r, http.StatusUnauthorized, map[string]any{"error": "That code didn't work", "restart": restart})
+		respond.JSON(w, r, http.StatusUnauthorized, map[string]any{"error": "That code didn't work", "restart": restart})
 		return
 	}
 
@@ -312,7 +312,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 		}
 		p.code = false
 		a.mu.Unlock()
-		httpjson.Write(w, r, http.StatusOK, map[string]string{"next": "password"})
+		respond.JSON(w, r, http.StatusOK, map[string]string{"next": "password"})
 		return
 	}
 
@@ -336,7 +336,7 @@ func (a *Auth) HandleLoginCode(w http.ResponseWriter, r *http.Request, _ Access)
 
 	a.cookie(w, "_login", "", -time.Second)
 	a.event(r, "login.success", name, "totp")
-	httpjson.Write(w, r, http.StatusOK, map[string]string{"next": "done"})
+	respond.JSON(w, r, http.StatusOK, map[string]string{"next": "done"})
 }
 
 func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Access) {
@@ -344,17 +344,17 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	if msg := validatePassword(in.Password); msg != "" {
-		replyError(w, r, http.StatusBadRequest, msg)
+		respond.Error(w, r, http.StatusBadRequest, msg)
 		return
 	}
 
 	c, err := r.Cookie(a.cfg.App + "_login")
 	if err != nil || c.Value == "" {
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	hash := digest(c.Value)
@@ -366,7 +366,7 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 		delete(a.logins, hash)
 		a.mu.Unlock()
 		a.cookie(w, "_login", "", -time.Second)
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	a.mu.Unlock()
@@ -375,7 +375,7 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 	if err := a.hashed(r.Context(), func() {
 		pwHash = hashPassword(in.Password)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
@@ -385,7 +385,7 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 		delete(a.logins, hash)
 		a.mu.Unlock()
 		a.cookie(w, "_login", "", -time.Second)
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	u := a.users[p.userID]
@@ -393,7 +393,7 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 		delete(a.logins, hash)
 		a.mu.Unlock()
 		a.cookie(w, "_login", "", -time.Second)
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	prevHash, prevMust, prevFailed := u.PasswordHash, u.MustChangePassword, u.FailedAttempts
@@ -420,7 +420,7 @@ func (a *Auth) HandleLoginPassword(w http.ResponseWriter, r *http.Request, _ Acc
 	a.cookie(w, "_login", "", -time.Second)
 	a.event(r, "password.changed", name, "temporary password replaced")
 	a.event(r, "login.success", name, "")
-	httpjson.Write(w, r, http.StatusOK, map[string]string{"next": "done"})
+	respond.JSON(w, r, http.StatusOK, map[string]string{"next": "done"})
 }
 
 func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc Access) {
@@ -429,11 +429,11 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	if msg := validatePassword(in.Password); msg != "" {
-		replyError(w, r, http.StatusBadRequest, msg)
+		respond.Error(w, r, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -441,7 +441,7 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 	u := a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	phc := u.PasswordHash
@@ -451,12 +451,12 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 	if err := a.hashed(r.Context(), func() {
 		ok, _ = checkPassword(phc, in.Current)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 	if !ok {
 		a.failed(r, acc.User.ID, acc.User.Username, "wrong password")
-		replyError(w, r, http.StatusForbidden, "Current password is incorrect")
+		respond.Error(w, r, http.StatusForbidden, "Current password is incorrect")
 		return
 	}
 
@@ -464,7 +464,7 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 	if err := a.hashed(r.Context(), func() {
 		pwHash = hashPassword(in.Password)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 
@@ -472,7 +472,7 @@ func (a *Auth) HandleChangePassword(w http.ResponseWriter, r *http.Request, acc 
 	u = a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	if err := a.revokeUserSessionsSavedLocked(u.ID, acc.Session); err != nil {

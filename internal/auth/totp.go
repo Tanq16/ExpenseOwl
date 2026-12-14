@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -56,7 +56,7 @@ func (a *Auth) HandleMFAStart(w http.ResponseWriter, r *http.Request, acc Access
 	already := u != nil && u.TOTPSecret != ""
 	a.mu.Unlock()
 	if already {
-		replyError(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
+		respond.Error(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
 		return
 	}
 	raw := make([]byte, 20)
@@ -64,7 +64,7 @@ func (a *Auth) HandleMFAStart(w http.ResponseWriter, r *http.Request, acc Access
 	secret := totpEncoding.EncodeToString(raw)
 	uri := fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s",
 		url.PathEscape(a.cfg.Name), url.PathEscape(acc.User.Username), secret, url.PathEscape(a.cfg.Name))
-	httpjson.Write(w, r, http.StatusOK, map[string]string{
+	respond.JSON(w, r, http.StatusOK, map[string]string{
 		"secret": secret,
 		"uri":    uri,
 	})
@@ -76,7 +76,7 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 		Code   string `json:"code"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	in.Secret = strings.ToUpper(strings.TrimSpace(in.Secret))
@@ -84,7 +84,7 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 
 	key, err := totpEncoding.DecodeString(in.Secret)
 	if err != nil || len(key) != 20 {
-		replyError(w, r, http.StatusBadRequest, "Invalid secret")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid secret")
 		return
 	}
 
@@ -92,18 +92,18 @@ func (a *Auth) HandleMFAConfirm(w http.ResponseWriter, r *http.Request, acc Acce
 	u := a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	if u.TOTPSecret != "" {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
+		respond.Error(w, r, http.StatusConflict, "Two-factor authentication is already enabled")
 		return
 	}
 	step := matchStep(in.Secret, in.Code, time.Now())
 	if step == 0 {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusBadRequest, "That code didn't work")
+		respond.Error(w, r, http.StatusBadRequest, "That code didn't work")
 		return
 	}
 	u.TOTPSecret = in.Secret
@@ -127,7 +127,7 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 		Password string `json:"password"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
-		replyError(w, r, http.StatusBadRequest, "Invalid request body")
+		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
@@ -135,7 +135,7 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 	u := a.users[acc.User.ID]
 	if u == nil {
 		a.mu.Unlock()
-		replyError(w, r, http.StatusUnauthorized, "Sign in again")
+		respond.Error(w, r, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	phc := u.PasswordHash
@@ -145,12 +145,12 @@ func (a *Auth) HandleMFARemove(w http.ResponseWriter, r *http.Request, acc Acces
 	if err := a.hashed(r.Context(), func() {
 		ok, _ = checkPassword(phc, in.Password)
 	}); err != nil {
-		replyError(w, r, http.StatusServiceUnavailable, "Request canceled")
+		respond.Error(w, r, http.StatusServiceUnavailable, "Request canceled")
 		return
 	}
 	if !ok {
 		a.failed(r, acc.User.ID, acc.User.Username, "wrong password")
-		replyError(w, r, http.StatusForbidden, "Current password is incorrect")
+		respond.Error(w, r, http.StatusForbidden, "Current password is incorrect")
 		return
 	}
 

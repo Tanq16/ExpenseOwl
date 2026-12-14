@@ -16,9 +16,7 @@
     <link rel="stylesheet" href="/static/css/google-sans.css">
     <link rel="stylesheet" href="/static/css/jetbrains-mono.css">
 
-    <script src="/static/js/lucide.min.js"></script>
-    <script src="/static/js/chart.umd.js"></script>
-    <script src="/static/js/tailwind.js"></script>
+    <link rel="stylesheet" href="/static/css/tailwind.css">
     <style>
       :root, .dark {
         color-scheme: dark;
@@ -55,39 +53,6 @@
       @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
       @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
     </style>
-    <style type="text/tailwindcss">
-      @theme inline {
-        --color-rosewater: var(--ctp-rosewater); --color-flamingo: var(--ctp-flamingo);
-        --color-pink: var(--ctp-pink);           --color-mauve: var(--ctp-mauve);
-        --color-red: var(--ctp-red);             --color-maroon: var(--ctp-maroon);
-        --color-peach: var(--ctp-peach);         --color-yellow: var(--ctp-yellow);
-        --color-green: var(--ctp-green);         --color-teal: var(--ctp-teal);
-        --color-sky: var(--ctp-sky);             --color-sapphire: var(--ctp-sapphire);
-        --color-blue: var(--ctp-blue);           --color-lavender: var(--ctp-lavender);
-        --color-text: var(--ctp-text);           --color-subtext1: var(--ctp-subtext1);
-        --color-subtext0: var(--ctp-subtext0);   --color-overlay2: var(--ctp-overlay2);
-        --color-overlay1: var(--ctp-overlay1);   --color-overlay0: var(--ctp-overlay0);
-        --color-surface2: var(--ctp-surface2);   --color-surface1: var(--ctp-surface1);
-        --color-surface0: var(--ctp-surface0);   --color-base: var(--ctp-base);
-        --color-mantle: var(--ctp-mantle);       --color-crust: var(--ctp-crust);
-      }
-      @theme {
-        --font-sans: 'Inter', sans-serif;
-        --font-display: 'Google Sans', sans-serif;
-        --font-mono: 'JetBrains Mono', monospace;
-        --font-mono--font-feature-settings: "calt" 0;
-        --breakpoint-3xl: 120rem;
-      }
-      @custom-variant hover {
-        @media (hover: hover) { &:hover { @slot; } }
-        &:active { @slot; }
-      }
-      @layer base {
-        button:not(:disabled), [role="button"], [role="option"], a[href], summary { cursor: pointer; }
-        button, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [role="tab"], summary, #nav a { user-select: none; -webkit-user-select: none; }
-        [data-scroll] { overscroll-behavior: contain; }
-      }
-    </style>
 </head>
 <body class="bg-crust text-subtext0 h-dvh overflow-hidden flex flex-col font-sans antialiased accent-mauve [-webkit-tap-highlight-color:transparent]">
     <header class="shrink-0 flex items-center gap-2 px-3 pt-3 sm:gap-3 sm:px-4 sm:pt-4 lg:px-5 lg:pt-5">
@@ -103,6 +68,7 @@
 
     <div id="layer-root"></div>
 
+    <script src="/static/js/icons.js"></script>
     <script src="/static/ui.js"></script>
     <script src="/static/auth.js"></script>
     <script src="/static/app.js"></script>

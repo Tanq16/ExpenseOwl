@@ -9,12 +9,13 @@ import (
 
 	"github.com/tanq16/expenseowl/internal/auth"
 	"github.com/tanq16/expenseowl/internal/ledger"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 //go:embed static
 var staticFiles embed.FS
 
-const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type Server struct {
 	addr   string
@@ -164,10 +165,8 @@ func (s *Server) materializeLoop() {
 	}
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request, _ auth.Access) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`))
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, _ auth.Access) {
+	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleSW(w http.ResponseWriter, r *http.Request, _ auth.Access) {

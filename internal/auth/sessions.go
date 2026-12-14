@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 const (
@@ -131,7 +131,7 @@ func (a *Auth) HandleMe(w http.ResponseWriter, r *http.Request, acc Access) {
 		spaces = []SpaceView{}
 	}
 	a.mu.Unlock()
-	httpjson.Write(w, r, http.StatusOK, map[string]any{
+	respond.JSON(w, r, http.StatusOK, map[string]any{
 		"id":         acc.User.ID,
 		"username":   acc.User.Username,
 		"admin":      acc.User.Admin,

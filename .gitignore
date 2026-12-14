@@ -9,3 +9,4 @@ internal/server/static/.assets-stamp
 internal/server/static/js/
 internal/server/static/css/
 internal/server/static/fonts/
+.tools/

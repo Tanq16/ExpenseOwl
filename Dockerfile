@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
 
 WORKDIR /app
 
-RUN apk add --no-cache git curl make
+RUN apk add --no-cache git curl make libstdc++
 
 COPY go.mod go.sum ./
 RUN go mod download

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/tanq16/expenseowl/internal/auth"
-	"github.com/tanq16/expenseowl/internal/httpjson"
 	"github.com/tanq16/expenseowl/internal/ledger"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 const (
@@ -36,7 +36,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	} else {
 		slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
-	httpjson.Write(w, r, status, map[string]string{"error": msg})
+	respond.Error(w, r, status, msg)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
@@ -85,7 +85,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request, a auth.
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, cfg)
+	respond.JSON(w, r, http.StatusOK, cfg)
 }
 
 func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -99,11 +99,11 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request, a au
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, updated)
+	respond.JSON(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handleCurrencies(w http.ResponseWriter, r *http.Request, _ auth.Access) {
-	httpjson.Write(w, r, http.StatusOK, ledger.Currencies())
+	respond.JSON(w, r, http.StatusOK, ledger.Currencies())
 }
 
 func (s *Server) handleCycle(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -121,7 +121,7 @@ func (s *Server) handleCycle(w http.ResponseWriter, r *http.Request, a auth.Acce
 	} else {
 		info = ledger.CurrentCycle(queryToday(r), cfg.CycleStartDay, cfg.CycleLabel)
 	}
-	httpjson.Write(w, r, http.StatusOK, info)
+	respond.JSON(w, r, http.StatusOK, info)
 }
 
 func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -130,7 +130,7 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request, 
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, res)
+	respond.JSON(w, r, http.StatusOK, res)
 }
 
 func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -145,7 +145,7 @@ func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request,
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusCreated, created)
+	respond.JSON(w, r, http.StatusCreated, created)
 }
 
 func (s *Server) handleGetTransaction(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -154,7 +154,7 @@ func (s *Server) handleGetTransaction(w http.ResponseWriter, r *http.Request, a 
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, tx)
+	respond.JSON(w, r, http.StatusOK, tx)
 }
 
 func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -170,7 +170,7 @@ func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request,
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, updated)
+	respond.JSON(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -187,7 +187,7 @@ func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request, a auth.A
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, tags)
+	respond.JSON(w, r, http.StatusOK, tags)
 }
 
 func (s *Server) handleBulkUpdate(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -204,7 +204,7 @@ func (s *Server) handleBulkUpdate(w http.ResponseWriter, r *http.Request, a auth
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, map[string]int{"updated": count})
+	respond.JSON(w, r, http.StatusOK, map[string]int{"updated": count})
 }
 
 func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -220,7 +220,7 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request, a auth
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, map[string]int{"deleted": count})
+	respond.JSON(w, r, http.StatusOK, map[string]int{"deleted": count})
 }
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -242,7 +242,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request, 
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusCreated, att)
+	respond.JSON(w, r, http.StatusCreated, att)
 }
 
 func (s *Server) handleDeleteAttachment(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -287,7 +287,7 @@ func (s *Server) handleListRecurring(w http.ResponseWriter, r *http.Request, a a
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, rules)
+	respond.JSON(w, r, http.StatusOK, rules)
 }
 
 func (s *Server) handleMaterializeRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -310,7 +310,7 @@ func (s *Server) handleCreateRecurring(w http.ResponseWriter, r *http.Request, a
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusCreated, created)
+	respond.JSON(w, r, http.StatusCreated, created)
 }
 
 func (s *Server) handleUpdateRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -325,7 +325,7 @@ func (s *Server) handleUpdateRecurring(w http.ResponseWriter, r *http.Request, a
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, updated)
+	respond.JSON(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handlePauseRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -334,7 +334,7 @@ func (s *Server) handlePauseRecurring(w http.ResponseWriter, r *http.Request, a 
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, updated)
+	respond.JSON(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handleResumeRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -349,7 +349,7 @@ func (s *Server) handleResumeRecurring(w http.ResponseWriter, r *http.Request, a
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, updated)
+	respond.JSON(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -376,7 +376,7 @@ func (s *Server) handleAnalysis(w http.ResponseWriter, r *http.Request, a auth.A
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, res)
+	respond.JSON(w, r, http.StatusOK, res)
 }
 
 func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -440,7 +440,7 @@ func (s *Server) handleImportTransactions(w http.ResponseWriter, r *http.Request
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, res)
+	respond.JSON(w, r, http.StatusOK, res)
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
@@ -465,5 +465,5 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a au
 		writeError(w, r, err)
 		return
 	}
-	httpjson.Write(w, r, http.StatusOK, res)
+	respond.JSON(w, r, http.StatusOK, res)
 }

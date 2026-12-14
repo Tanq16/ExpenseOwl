@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tanq16/expenseowl/internal/auth"
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 var compressible = []string{".css", ".html", ".js", ".json", ".mjs", ".svg", ".wasm"}
@@ -39,7 +39,7 @@ func loadAssets(fsys fs.FS) (map[string]func() (*asset, error), error) {
 			hash := hex.EncodeToString(sum[:12])
 			a := &asset{data: data, etag: `"` + hash + `"`, gzTag: `"` + hash + `-gz"`}
 			if slices.Contains(compressible, path.Ext(name)) {
-				a.gz = httpjson.Gzip(data)
+				a.gz = respond.Gzip(data)
 			}
 			return a, nil
 		})
@@ -66,7 +66,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request, _ auth.Acc
 	body, tag := a.data, a.etag
 	if a.gz != nil {
 		h.Add("Vary", "Accept-Encoding")
-		if httpjson.AcceptsGzip(r) {
+		if respond.AcceptsGzip(r) {
 			body, tag = a.gz, a.gzTag
 			h.Set("Content-Encoding", "gzip")
 		}

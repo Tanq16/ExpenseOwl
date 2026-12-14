@@ -1,4 +1,4 @@
-package httpjson
+package respond
 
 import (
 	"bytes"
@@ -9,24 +9,26 @@ import (
 	"strings"
 )
 
-const gzipMin = 1024
-
-func Write(w http.ResponseWriter, r *http.Request, status int, v any) {
+func JSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
-		slog.Error("failed to marshal response", "err", err)
+		slog.Error("failed to marshal a response", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Add("Vary", "Accept-Encoding")
-	if len(data) >= gzipMin && AcceptsGzip(r) {
+	if len(data) >= 1024 && AcceptsGzip(r) {
 		data = Gzip(data)
 		h.Set("Content-Encoding", "gzip")
 	}
 	w.WriteHeader(status)
 	w.Write(data)
+}
+
+func Error(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	JSON(w, r, status, map[string]string{"error": msg})
 }
 
 func AcceptsGzip(r *http.Request) bool {

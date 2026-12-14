@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 func (a *Auth) clientIP(r *http.Request) string {
@@ -57,5 +57,5 @@ func (a *Auth) HandleAdminLog(w http.ResponseWriter, r *http.Request, _ Access) 
 	copy(out, a.events)
 	a.mu.Unlock()
 	slices.Reverse(out)
-	httpjson.Write(w, r, http.StatusOK, out)
+	respond.JSON(w, r, http.StatusOK, out)
 }

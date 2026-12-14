@@ -37,29 +37,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	store, err := ledger.NewStore(*configDir)
+	if err != nil {
+		slog.Error("failed to initialize store", "err", err)
+		os.Exit(1)
+	}
+
 	authSvc, err := auth.New(auth.Config{
 		App:            "expenseowl",
 		Name:           "ExpenseOwl",
 		Dir:            *configDir,
 		Multi:          true,
 		TrustedProxies: proxies,
+		OnSpaceDeleted: func(spaceID string) {
+			if err := store.DeleteSpace(spaceID); err != nil {
+				slog.Error("failed to delete space data", "space", spaceID, "err", err)
+			}
+		},
 	})
 	if err != nil {
 		slog.Error("failed to initialize auth", "err", err)
 		os.Exit(1)
 	}
-
-	store, err := ledger.NewStore(*configDir)
-	if err != nil {
-		slog.Error("failed to initialize store", "err", err)
-		os.Exit(1)
-	}
 	store.SetSpaceValidator(authSvc.HasSpace)
-	authSvc.SetOnSpaceDeleted(func(spaceID string) {
-		if err := store.DeleteSpace(spaceID); err != nil {
-			slog.Error("failed to delete space data", "space", spaceID, "err", err)
-		}
-	})
 
 	srv := server.New(*listen, authSvc, store)
 	if err := srv.Setup(); err != nil {

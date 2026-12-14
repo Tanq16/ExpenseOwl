@@ -3,6 +3,7 @@ const TEXT_FIELD = 'input:not([type]), input[type=text], input[type=search], inp
 const ui = {
     actions: {},
     selectOptions: {},
+    loaded: {},
     keyedAt: 0,
     scrollLane: 14,
 
@@ -11,7 +12,31 @@ const ui = {
     },
 
     icons(root = document) {
-        lucide.createIcons({ root });
+        root.querySelectorAll('i[data-icon]').forEach((i) => {
+            const svg = ICONS[i.dataset.icon];
+            if (!svg) return console.warn(`icon ${i.dataset.icon} is missing from the Makefile's icon lists`);
+            const t = document.createElement('template');
+            t.innerHTML = svg;
+            const el = t.content.firstElementChild;
+            for (const { name, value } of i.attributes) if (name !== 'data-icon') el.setAttribute(name, value);
+            el.setAttribute('aria-hidden', 'true');
+            i.replaceWith(el);
+        });
+    },
+
+    load(...files) {
+        return Promise.all(files.map((src) => (ui.loaded[src] ??= new Promise((resolve, reject) => {
+            const tag = src.endsWith('.css')
+                ? Object.assign(document.createElement('link'), { rel: 'stylesheet', href: src })
+                : Object.assign(document.createElement('script'), { src });
+            tag.onload = resolve;
+            tag.onerror = () => {
+                delete ui.loaded[src];
+                tag.remove();
+                reject(new Error(`${src} did not load`));
+            };
+            document.head.append(tag);
+        }))));
     },
 
     on(name, fn) {
@@ -29,7 +54,7 @@ const ui = {
         focus: 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mauve/40',
         count: 'inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-[11px] tabular-nums',
         rowText: 'truncate pointer-coarse:whitespace-normal pointer-coarse:wrap-break-word',
-        reveal: 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 max-md:opacity-100',
+        reveal: 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100',
     },
 
     tone: {
@@ -68,7 +93,7 @@ const ui = {
         };
         const sizes = { sm: 'h-8 px-3 text-xs gap-1.5', md: 'h-10 px-4 text-sm gap-2', lg: 'h-12 px-6 text-sm gap-2' };
         const iconSize = size === 'sm' ? 'size-3.5' : 'size-4';
-        const i = (name, extra = '') => `<i data-lucide="${name}" class="${iconSize} shrink-0 ${extra}"></i>`;
+        const i = (name, extra = '') => `<i data-icon="${name}" class="${iconSize} shrink-0 ${extra}"></i>`;
         const labelHtml = collapse ? `<span data-label class="max-sm:hidden">${ui.esc(label)}</span>` : `<span>${ui.esc(label)}</span>`;
         const tipText = tip || (collapse ? label : '');
         const tipAttrs = `data-tip="${ui.esc(tipText)}" ${tip ? '' : 'data-tip-collapse'}`;
@@ -85,12 +110,12 @@ const ui = {
             danger: 'text-red hover:bg-red/15',
         };
         const sizes = { sm: 'size-8', md: 'size-10' };
-        const btn = `<button type="button" aria-label="${ui.esc(tip)}" ${disabled ? '' : `data-tip="${ui.esc(tip)}"`} ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} class="inline-flex shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus} ${variants[variant]} ${sizes[size]}" ${action ? `data-action="${action}"` : ''} ${disabled ? 'disabled' : ''} ${attrs}><i data-lucide="${icon}" class="size-4 ${spin ? 'animate-spin' : ''}"></i></button>`;
+        const btn = `<button type="button" aria-label="${ui.esc(tip)}" ${disabled ? '' : `data-tip="${ui.esc(tip)}"`} ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} class="inline-flex shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus} ${variants[variant]} ${sizes[size]}" ${action ? `data-action="${action}"` : ''} ${disabled ? 'disabled' : ''} ${attrs}><i data-icon="${icon}" class="size-4 ${spin ? 'animate-spin' : ''}"></i></button>`;
         return disabled ? `<span data-tip="${ui.esc(tip)}" class="inline-flex">${btn}</span>` : btn;
     },
 
     chip(text, { tone = 'neutral', icon, mono = false, tip = '', remove, action, attrs = '' } = {}) {
-        const inner = `${icon ? `<i data-lucide="${icon}" class="size-3 shrink-0"></i>` : ''}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100"><i data-lucide="x" class="size-3"></i></button>` : ''}`;
+        const inner = `${icon ? `<i data-icon="${icon}" class="size-3 shrink-0"></i>` : ''}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100"><i data-icon="x" class="size-3"></i></button>` : ''}`;
         const cls = `inline-flex max-w-full items-center gap-1.5 rounded-full select-none ${remove ? 'pr-1' : 'pr-2.5'} pl-2.5 py-1 text-xs font-medium ${ui.tone.chip(tone)} ${mono ? 'font-mono' : ''}`;
         if (action) {
             return `<button type="button" data-action="${action}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls} transition-opacity hover:opacity-85 ${ui.cls.focus}" ${attrs}>${inner}</button>`;
@@ -116,7 +141,7 @@ const ui = {
 
     tile(icon, tone = 'mauve', size = 'md') {
         const s = { sm: 'size-8 rounded-xl [&_svg]:size-4', md: 'size-10 rounded-2xl [&_svg]:size-5', lg: 'size-14 rounded-2xl [&_svg]:size-6' }[size];
-        return `<span class="flex ${s} shrink-0 items-center justify-center ${ui.tone.chip(tone)}"><i data-lucide="${icon}"></i></span>`;
+        return `<span class="flex ${s} shrink-0 items-center justify-center ${ui.tone.chip(tone)}"><i data-icon="${icon}"></i></span>`;
     },
 
     avatar(name, tone = 'mauve', size = 'size-8 text-sm', tip = '') {
@@ -124,7 +149,7 @@ const ui = {
     },
 
     spinner(cls = 'size-4') {
-        return `<i data-lucide="loader-circle" class="${cls} animate-spin"></i>`;
+        return `<i data-icon="loader-circle" class="${cls} animate-spin"></i>`;
     },
 
     field(label, control, { hint = '', group = false } = {}) {
@@ -135,11 +160,11 @@ const ui = {
     input({ name, value = '', placeholder = '', type = 'text', icon, mono = false, autocomplete = 'off', attrs = '' }) {
         const base = `<input type="${type}" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="${autocomplete}" class="${ui.cls.input} ${icon ? 'pl-10' : ''} ${type === 'password' ? 'pr-12' : ''} ${mono ? 'font-mono' : ''}" ${attrs}>`;
         if (!icon && type !== 'password') return base;
-        return `<span class="relative flex">${icon ? `<i data-lucide="${icon}" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i>` : ''}${base}${type === 'password' ? `<span class="absolute inset-y-0 right-1 flex items-center">${ui.iconButton('eye', { tip: 'Show', size: 'sm', variant: 'inset', attrs: 'data-ui="reveal"' })}</span>` : ''}</span>`;
+        return `<span class="relative flex">${icon ? `<i data-icon="${icon}" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i>` : ''}${base}${type === 'password' ? `<span class="absolute inset-y-0 right-1 flex items-center">${ui.iconButton('eye', { tip: 'Show', size: 'sm', variant: 'inset', attrs: 'data-ui="reveal"' })}</span>` : ''}</span>`;
     },
 
     search({ name, placeholder = 'Search', value = '', shortcut, attrs = '' }) {
-        return `<span class="relative flex"><i data-lucide="search" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i><input type="search" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="off" class="w-full rounded-full bg-surface0 py-2.5 pr-4 pl-10 text-sm text-text placeholder:text-overlay0 outline-none transition-shadow focus:ring-2 focus:ring-mauve/40 pointer-coarse:text-[16px] [&::-webkit-search-cancel-button]:appearance-none" ${attrs}>${shortcut ? `<span class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 gap-1 max-md:hidden">${ui.kbd(shortcut)}</span>` : ''}</span>`;
+        return `<span class="relative flex"><i data-icon="search" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i><input type="search" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="off" class="w-full rounded-full bg-surface0 py-2.5 pr-4 pl-10 text-sm text-text placeholder:text-overlay0 outline-none transition-shadow focus:ring-2 focus:ring-mauve/40 pointer-coarse:text-[16px] [&::-webkit-search-cancel-button]:appearance-none" ${attrs}>${shortcut ? `<span class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 gap-1 max-md:hidden">${ui.kbd(shortcut)}</span>` : ''}</span>`;
     },
 
     invalid(input, message = '') {
@@ -158,7 +183,7 @@ const ui = {
     },
 
     stepper({ name, value = 1, min = 1, max = 31, step = 1 }) {
-        const b = (dir, icon) => `<button type="button" data-ui="step" data-step="${dir}" tabindex="-1" aria-label="${dir > 0 ? 'Increase' : 'Decrease'}" class="grid size-8 place-items-center rounded-full text-subtext0 transition-colors hover:bg-surface1 hover:text-text"><i data-lucide="${icon}" class="size-3.5"></i></button>`;
+        const b = (dir, icon) => `<button type="button" data-ui="step" data-step="${dir}" tabindex="-1" aria-label="${dir > 0 ? 'Increase' : 'Decrease'}" class="grid size-8 place-items-center rounded-full text-subtext0 transition-colors hover:bg-surface1 hover:text-text"><i data-icon="${icon}" class="size-3.5"></i></button>`;
         return `<span data-number class="inline-flex h-10 items-center rounded-full bg-surface0 p-1 focus-within:ring-2 focus-within:ring-mauve/40">${b(-1, 'minus')}<input inputmode="decimal" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${value}" data-min="${min}" data-max="${max}" data-step="${step}" spellcheck="false" autocomplete="off" class="w-10 bg-transparent text-center font-mono text-sm text-text tabular-nums outline-none pointer-coarse:text-[16px]">${b(1, 'plus')}</span>`;
     },
 
@@ -166,7 +191,7 @@ const ui = {
         return `<span data-number class="flex h-10 items-center rounded-2xl bg-surface0 pr-1 focus-within:ring-2 focus-within:ring-mauve/40">
             <input inputmode="decimal" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" ${min !== undefined ? `data-min="${min}"` : ''} ${max !== undefined ? `data-max="${max}"` : ''} data-step="${step}" spellcheck="false" autocomplete="off" class="w-full min-w-0 bg-transparent pl-4 text-sm text-text placeholder:text-overlay0 tabular-nums outline-none pointer-coarse:text-[16px]">
             ${unit ? `<span class="pr-2 pl-1 text-xs text-overlay1">${ui.esc(unit)}</span>` : ''}
-            <span class="flex h-8 flex-col">${[[1, 'chevron-up'], [-1, 'chevron-down']].map(([d, ic]) => `<button type="button" data-ui="step" data-step="${d}" tabindex="-1" aria-label="${d > 0 ? 'Increase' : 'Decrease'}" class="grid w-7 flex-1 place-items-center rounded-lg text-overlay1 hover:bg-surface1 hover:text-text"><i data-lucide="${ic}" class="size-3.5"></i></button>`).join('')}</span>
+            <span class="flex h-8 flex-col">${[[1, 'chevron-up'], [-1, 'chevron-down']].map(([d, ic]) => `<button type="button" data-ui="step" data-step="${d}" tabindex="-1" aria-label="${d > 0 ? 'Increase' : 'Decrease'}" class="grid w-7 flex-1 place-items-center rounded-lg text-overlay1 hover:bg-surface1 hover:text-text"><i data-icon="${ic}" class="size-3.5"></i></button>`).join('')}</span>
         </span>`;
     },
 
@@ -182,7 +207,7 @@ const ui = {
 
     checkbox({ name, label, hint = '', checked = false, disabled = false }) {
         return `<button type="button" role="checkbox" data-ui="checkbox" data-name="${ui.esc(name)}" aria-checked="${checked}" ${disabled ? 'disabled' : ''} class="group flex w-full items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">
-            <span class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-lg bg-surface1 text-crust transition-colors group-aria-checked:bg-mauve"><i data-lucide="check" class="size-3.5 scale-50 opacity-0 transition-all group-aria-checked:scale-100 group-aria-checked:opacity-100" stroke-width="3"></i></span>
+            <span class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-lg bg-surface1 text-crust transition-colors group-aria-checked:bg-mauve"><i data-icon="check" class="size-3.5 scale-50 opacity-0 transition-all group-aria-checked:scale-100 group-aria-checked:opacity-100" stroke-width="3"></i></span>
             <span class="min-w-0"><span class="block text-sm text-text">${ui.esc(label)}</span>${hint ? `<span class="block text-xs text-overlay1">${ui.esc(hint)}</span>` : ''}</span>
         </button>`;
     },
@@ -205,7 +230,7 @@ const ui = {
             ${options.map((o) => {
                 const on = o.value === value;
                 const named = vertical || o.compact ? `aria-label="${ui.esc(o.label)}" ${o.disabled ? '' : `data-tip="${ui.esc(o.label)}"`} ${o.compact ? 'data-tip-collapse' : ''}` : '';
-                const radio = `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" ${named} ${o.disabled ? 'disabled' : ''} class="group flex ${full ? 'flex-1' : ''} items-center justify-center gap-2 whitespace-nowrap rounded-full ${vertical ? 'size-8' : 'px-3.5 py-1.5'} text-sm font-medium text-overlay1 transition-colors hover:text-text ${fill.on} aria-checked:text-text disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">${o.icon ? `<i data-lucide="${o.icon}" class="size-4 group-aria-checked:text-mauve"></i>` : ''}${vertical ? '' : `<span ${o.compact ? 'data-label' : ''} class="${o.icon && o.compact ? 'max-sm:hidden' : ''}">${ui.esc(o.label)}</span>`}${o.count !== undefined ? `<span class="${ui.cls.count} ${fill.count} text-subtext0 group-aria-checked:bg-mauve/15 group-aria-checked:text-mauve">${o.count}</span>` : ''}</button>`;
+                const radio = `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" ${named} ${o.disabled ? 'disabled' : ''} class="group flex ${full ? 'flex-1' : ''} items-center justify-center gap-2 whitespace-nowrap rounded-full ${vertical ? 'size-8' : 'px-3.5 py-1.5'} text-sm font-medium text-overlay1 transition-colors hover:text-text ${fill.on} aria-checked:text-text disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">${o.icon ? `<i data-icon="${o.icon}" class="size-4 group-aria-checked:text-mauve"></i>` : ''}${vertical ? '' : `<span ${o.compact ? 'data-label' : ''} class="${o.icon && o.compact ? 'max-sm:hidden' : ''}">${ui.esc(o.label)}</span>`}${o.count !== undefined ? `<span class="${ui.cls.count} ${fill.count} text-subtext0 group-aria-checked:bg-mauve/15 group-aria-checked:text-mauve">${o.count}</span>` : ''}</button>`;
                 return vertical && o.disabled ? `<span data-tip="${ui.esc(o.label)}" class="inline-flex">${radio}</span>` : radio;
             }).join('')}
         </span>`;
@@ -218,7 +243,7 @@ const ui = {
                 const on = o.value === value;
                 return `<button type="button" role="radio" data-ui="radio" data-value="${ui.esc(o.value)}" aria-checked="${on}" tabindex="${on ? 0 : -1}" ${o.disabled ? 'disabled' : ''} class="group flex items-start gap-3 ${ui.cls.tile} p-3 text-left transition-colors hover:bg-surface0 aria-checked:bg-mauve/10 disabled:cursor-not-allowed disabled:opacity-50 ${ui.cls.focus}">
                     <span class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-surface1 transition-colors group-aria-checked:bg-mauve"><span class="size-2 scale-0 rounded-full bg-crust transition-transform group-aria-checked:scale-100"></span></span>
-                    <span class="min-w-0"><span class="flex items-center gap-2 text-sm font-medium text-text">${o.icon ? `<i data-lucide="${o.icon}" class="size-4 text-overlay1 group-aria-checked:text-mauve"></i>` : ''}${ui.esc(o.label)}</span>${o.hint ? `<span class="mt-0.5 block text-xs text-overlay1">${ui.esc(o.hint)}</span>` : ''}</span>
+                    <span class="min-w-0"><span class="flex items-center gap-2 text-sm font-medium text-text">${o.icon ? `<i data-icon="${o.icon}" class="size-4 text-overlay1 group-aria-checked:text-mauve"></i>` : ''}${ui.esc(o.label)}</span>${o.hint ? `<span class="mt-0.5 block text-xs text-overlay1">${ui.esc(o.hint)}</span>` : ''}</span>
                 </button>`;
             }).join('')}
         </span>`;
@@ -227,7 +252,7 @@ const ui = {
     select({ name, value = '', options, placeholder = 'Select', searchable = false, create, icon, pill = false, size = 'md', collapse = false, attrs = '' }) {
         const current = options.find((o) => o.value === value);
         ui.selectOptions[name] = { options, searchable: searchable || Boolean(create), create };
-        const lead = current?.dot ? ui.dot(current.dot) : current?.icon ? `<i data-lucide="${current.icon}" class="size-4 shrink-0 text-overlay1"></i>` : icon ? `<i data-lucide="${icon}" class="size-4 shrink-0 text-overlay1"></i>` : '';
+        const lead = current?.dot ? ui.dot(current.dot) : current?.icon ? `<i data-icon="${current.icon}" class="size-4 shrink-0 text-overlay1"></i>` : icon ? `<i data-icon="${icon}" class="size-4 shrink-0 text-overlay1"></i>` : '';
         const label = current ? current.label : placeholder;
         const sm = pill && size === 'sm';
         const shape = !pill ? 'w-full rounded-2xl gap-2.5 px-4 py-2.5 text-sm' : sm ? 'h-8 w-auto rounded-full gap-1.5 px-3 text-xs' : 'h-10 w-auto rounded-full gap-2.5 px-4 py-2.5 text-sm';
@@ -236,7 +261,7 @@ const ui = {
         return `<button type="button" data-ui="select" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" ${collapse ? `data-tip="${ui.esc(label)}" data-tip-collapse` : ''} aria-haspopup="listbox" aria-expanded="false" class="flex ${shape} ${folded} items-center bg-surface0 text-left transition-colors hover:bg-surface1 aria-expanded:bg-surface1 ${ui.cls.focus} pointer-coarse:text-[16px]" ${attrs}>
             <span data-select-lead class="contents ${sm ? '[&_svg]:size-3.5' : ''}">${lead}</span>
             <span data-select-label ${collapse ? 'data-label' : ''} class="min-w-0 flex-1 truncate ${hide} ${current ? 'text-text' : 'text-overlay0'}">${ui.esc(label)}</span>
-            <i data-lucide="chevrons-up-down" class="${sm ? 'size-3.5' : 'size-4'} shrink-0 text-overlay1 ${hide}"></i>
+            <i data-icon="chevrons-up-down" class="${sm ? 'size-3.5' : 'size-4'} shrink-0 text-overlay1 ${hide}"></i>
         </button>`;
     },
 
@@ -256,7 +281,7 @@ const ui = {
             const q = creatable();
             return q ? [...matched(), { value: q, label: `Add '${q}'`, icon: 'plus', create: true }] : matched();
         };
-        const lead = (o) => (o.dot ? ui.dot(o.dot) : o.icon ? `<i data-lucide="${o.icon}" class="size-4 shrink-0 text-overlay1"></i>` : '');
+        const lead = (o) => (o.dot ? ui.dot(o.dot) : o.icon ? `<i data-icon="${o.icon}" class="size-4 shrink-0 text-overlay1"></i>` : '');
 
         const listHtml = () => {
             const items = filtered();
@@ -266,14 +291,14 @@ const ui = {
                 return `<li role="option" aria-selected="${selected}" data-index="${i}" data-value="${ui.esc(o.value)}" ${o.create ? 'data-create' : ''} class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${i === active ? 'bg-surface0 text-text' : 'text-subtext0'}">
                     ${lead(o)}
                     <span class="min-w-0 flex-1"><span class="block truncate">${ui.esc(o.label)}</span>${o.hint ? `<span class="block truncate text-xs text-overlay1">${ui.esc(o.hint)}</span>` : ''}</span>
-                    ${selected ? '<i data-lucide="check" class="size-4 shrink-0 text-mauve"></i>' : ''}
+                    ${selected ? '<i data-icon="check" class="size-4 shrink-0 text-mauve"></i>' : ''}
                 </li>`;
             }).join('');
         };
 
         const pop = ui.popover.open(button, `
             ${searchable ? `<span class="mb-1 block">${ui.search({ name: `${name}-search` })}</span>` : ''}
-            <ul role="listbox" data-scroll="lane" class="-mr-1.5 max-h-72 overflow-y-auto">${listHtml()}</ul>`, {
+            <ul role="listbox" data-scroll class="max-h-72 overflow-y-auto">${listHtml()}</ul>`, {
             matchWidth: true,
             onClose: () => button.setAttribute('aria-expanded', 'false'),
         });
@@ -345,7 +370,7 @@ const ui = {
 
     datePicker({ name, value = '', placeholder = 'Pick a date', pill = false, attrs = '' }) {
         return `<button type="button" data-ui="date" data-name="${ui.esc(name)}" data-value="${ui.esc(value)}" aria-haspopup="dialog" aria-expanded="false" class="flex ${pill ? 'h-10 w-auto rounded-full' : 'w-full rounded-2xl'} items-center gap-2.5 bg-surface0 px-4 py-2.5 text-left text-sm transition-colors hover:bg-surface1 aria-expanded:bg-surface1 ${ui.cls.focus} pointer-coarse:text-[16px]" ${attrs}>
-            <i data-lucide="calendar" class="size-4 shrink-0 text-overlay1"></i>
+            <i data-icon="calendar" class="size-4 shrink-0 text-overlay1"></i>
             <span data-date-label data-placeholder="${ui.esc(placeholder)}" class="min-w-0 flex-1 truncate ${value ? 'text-text' : 'text-overlay0'}">${value ? ui.fmtDate(value) : ui.esc(placeholder)}</span>
         </button>`;
     },
@@ -400,7 +425,7 @@ const ui = {
             const step = { days: 'month', months: 'year', years: 'decade' }[view];
             pop.innerHTML = `<div class="p-1.5">
                 <div class="mb-2 flex items-center gap-1">
-                    ${up ? `<button type="button" data-up class="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full px-2 text-left font-display text-sm font-medium text-text transition-colors hover:bg-surface0 ${ui.cls.focus}"><span class="truncate">${title}</span><i data-lucide="chevron-down" class="size-3.5 shrink-0 text-overlay1"></i></button>` : `<span class="flex-1 px-2 font-display text-sm font-medium text-text">${title}</span>`}
+                    ${up ? `<button type="button" data-up class="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full px-2 text-left font-display text-sm font-medium text-text transition-colors hover:bg-surface0 ${ui.cls.focus}"><span class="truncate">${title}</span><i data-icon="chevron-down" class="size-3.5 shrink-0 text-overlay1"></i></button>` : `<span class="flex-1 px-2 font-display text-sm font-medium text-text">${title}</span>`}
                     ${ui.iconButton('chevron-left', { tip: `Previous ${step}`, size: 'sm', attrs: 'data-nav="-1"' })}${ui.iconButton('chevron-right', { tip: `Next ${step}`, size: 'sm', attrs: 'data-nav="1"' })}
                 </div>
                 ${body}
@@ -443,8 +468,8 @@ const ui = {
         anchor.setAttribute('aria-expanded', 'true');
         const el = ui.popover.open(anchor, items.map((item, i) => (item === '-' ? '<span class="my-1 block h-px"></span>' : `
             <button type="button" data-menu-index="${i}" ${item.disabled ? 'disabled' : ''} class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${item.danger ? 'text-red hover:bg-red/15' : 'text-subtext0 hover:bg-surface0 hover:text-text'}">
-                <i data-lucide="${item.icon}" class="size-4 shrink-0"></i><span class="min-w-0 flex-1"><span class="block">${ui.esc(item.label)}</span>${item.hint ? `<span class="block text-xs text-overlay1">${ui.esc(item.hint)}</span>` : ''}</span>${item.keys ? `<span class="flex gap-1">${ui.kbd(item.keys)}</span>` : ''}
-            </button>`)).join(''), { align, width: 240, onClose: () => anchor.setAttribute('aria-expanded', 'false') });
+                <i data-icon="${item.icon}" class="size-4 shrink-0"></i><span class="min-w-0 flex-1"><span class="block">${ui.esc(item.label)}</span>${item.hint ? `<span class="block text-xs text-overlay1">${ui.esc(item.hint)}</span>` : ''}</span>${item.keys ? `<span class="flex gap-1">${ui.kbd(item.keys)}</span>` : ''}
+            </button>`)).join(''), { align, width: 260, onClose: () => anchor.setAttribute('aria-expanded', 'false') });
         el.addEventListener('click', (e) => {
             const b = e.target.closest('[data-menu-index]');
             if (!b) return;
@@ -481,7 +506,7 @@ const ui = {
 
     banner({ tone = 'blue', icon = 'info', title = '', body = '', actions = '' }) {
         return `<div class="flex flex-wrap items-start gap-3 rounded-2xl bg-${tone}/10 p-4 text-sm">
-            <i data-lucide="${icon}" class="mt-0.5 size-4 shrink-0 text-${tone}"></i>
+            <i data-icon="${icon}" class="mt-0.5 size-4 shrink-0 text-${tone}"></i>
             <div class="min-w-48 flex-1">${title ? `<p class="font-medium text-${tone}">${ui.esc(title)}</p>` : ''}${body ? `<p class="${title ? 'mt-0.5' : ''} text-subtext0">${body}</p>` : ''}</div>
             ${actions ? `<div class="flex flex-wrap gap-2">${actions}</div>` : ''}
         </div>`;
@@ -493,7 +518,7 @@ const ui = {
 
     empty({ icon, title, hint = '', action = '', fill = true }) {
         return `<div class="flex ${fill ? 'h-full' : ''} min-h-40 flex-col items-center justify-center gap-3 p-6 text-center">
-            <span class="flex size-12 items-center justify-center rounded-full bg-surface0 text-overlay1"><i data-lucide="${icon}" class="size-5"></i></span>
+            <span class="flex size-12 items-center justify-center rounded-full bg-surface0 text-overlay1"><i data-icon="${icon}" class="size-5"></i></span>
             <p class="font-display text-[16px] text-text">${ui.esc(title)}</p>
             ${hint ? `<p class="max-w-sm text-sm text-overlay1">${hint}</p>` : ''}
             ${action}
@@ -505,8 +530,8 @@ const ui = {
     },
 
     dropZone({ name, title = 'Drop files here', hint = '', accept = '', multiple = false }) {
-        return `<div data-drop data-name="${ui.esc(name)}" data-accept="${ui.esc(accept)}" ${multiple ? 'data-multiple' : ''} class="flex flex-col items-center justify-center gap-3 rounded-2xl bg-surface0/50 p-5 text-center ring-2 ring-transparent transition-colors ring-inset data-[over=true]:bg-mauve/10 data-[over=true]:ring-mauve/40">
-            <span class="pointer-events-none flex size-10 items-center justify-center rounded-full bg-surface0 text-overlay1"><i data-lucide="upload" class="size-4"></i></span>
+        return `<div data-drop data-name="${ui.esc(name)}" data-accept="${ui.esc(accept)}" ${multiple ? 'data-multiple' : ''} class="flex flex-col items-center justify-center gap-3 rounded-2xl bg-surface0/50 p-6 text-center ring-2 ring-transparent transition-colors ring-inset data-[over=true]:bg-mauve/10 data-[over=true]:ring-mauve/40">
+            <span class="pointer-events-none flex size-12 items-center justify-center rounded-full bg-surface0 text-overlay1"><i data-icon="upload" class="size-5"></i></span>
             <span class="pointer-events-none"><span class="block text-sm text-text">${ui.esc(title)}</span>${hint ? `<span class="block text-xs text-overlay1">${ui.esc(hint)}</span>` : ''}</span>
             ${ui.fileButton({ name, label: 'Browse', accept, multiple, icon: 'folder-open', size: 'sm' })}
         </div>`;
@@ -690,7 +715,7 @@ const ui = {
             const input = control.closest('.relative').querySelector('input');
             const show = input.type === 'password';
             input.type = show ? 'text' : 'password';
-            control.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" class="size-4"></i>`;
+            control.innerHTML = `<i data-icon="${show ? 'eye-off' : 'eye'}" class="size-4"></i>`;
             control.dataset.tip = show ? 'Hide' : 'Show';
             ui.icons(control);
         }
@@ -850,7 +875,7 @@ const ui = {
             root.innerHTML = `
                 <section role="dialog" aria-modal="true" class="flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-mantle md:max-h-[86dvh] md:rounded-3xl ${sizes[size]} max-md:[animation:sheet-in_.2s_ease-out] md:[animation:pop-in_.15s_ease-out]">
                     <header class="flex shrink-0 items-center gap-3 px-5 pt-5 pb-3 md:px-6 md:pt-6">
-                        ${icon ? `<span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-${tone}/15 text-${tone}"><i data-lucide="${icon}" class="size-5"></i></span>` : ''}
+                        ${icon ? `<span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-${tone}/15 text-${tone}"><i data-icon="${icon}" class="size-5"></i></span>` : ''}
                         <div class="min-w-0 flex-1"><h2 class="truncate font-display text-lg font-medium text-text">${ui.esc(title)}</h2>${subtitle ? `<p class="truncate text-sm text-overlay1">${subtitle}</p>` : ''}</div>
                         ${dismissible ? ui.iconButton('x', { tip: 'Close', attrs: 'data-modal-close' }) : ''}
                     </header>
@@ -890,7 +915,7 @@ const ui = {
         }
         const el = document.createElement('div');
         el.className = `pointer-events-auto flex max-w-md items-center gap-3 rounded-full bg-surface0 py-2 pl-4 ${action ? 'pr-2' : 'pr-5'} min-h-11 text-sm text-text [animation:toast-in_.18s_ease-out]`;
-        el.innerHTML = `<i data-lucide="${icon}" class="size-4 shrink-0 ${ui.tone.text(tone)}"></i><span class="min-w-0">${ui.esc(message)}</span>${action ? `<button type="button" class="ml-1 h-7 shrink-0 rounded-full px-3 text-xs font-medium text-mauve transition-colors hover:bg-surface1">${ui.esc(action.label)}</button>` : ''}`;
+        el.innerHTML = `<i data-icon="${icon}" class="size-4 shrink-0 ${ui.tone.text(tone)}"></i><span class="min-w-0">${ui.esc(message)}</span>${action ? `<button type="button" class="ml-1 h-7 shrink-0 rounded-full px-3 text-xs font-medium text-mauve transition-colors hover:bg-surface1">${ui.esc(action.label)}</button>` : ''}`;
         host.appendChild(el);
         ui.icons(el);
         const dismiss = () => {
@@ -916,12 +941,12 @@ const ui = {
         }
         if (!button) return;
         button.dataset.tipIdle ??= button.dataset.tip;
-        button.innerHTML = '<i data-lucide="check" class="size-4 text-green"></i>';
+        button.innerHTML = '<i data-icon="check" class="size-4 text-green"></i>';
         button.dataset.tip = 'Copied';
         ui.icons(button);
         clearTimeout(button._copied);
         button._copied = setTimeout(() => {
-            button.innerHTML = '<i data-lucide="copy" class="size-4"></i>';
+            button.innerHTML = '<i data-icon="copy" class="size-4"></i>';
             button.dataset.tip = button.dataset.tipIdle;
             ui.icons(button);
         }, 1500);
@@ -1116,15 +1141,22 @@ const ui = {
         document.addEventListener('keydown', (e) => {
             if (e.target === document.body) ui.keyedAt = performance.now();
         }, true);
+        const each = (el) => (el.dataset.scroll === 'lane' ? ui.scrollbar(el) : el._scrollbar || ui.scrollSeen.observe(el));
         const attach = (root) => {
-            if (root.matches?.('[data-scroll]')) ui.scrollbar(root);
-            root.querySelectorAll?.('[data-scroll]').forEach((el) => ui.scrollbar(el));
+            if (root.matches?.('[data-scroll]')) each(root);
+            root.querySelectorAll?.('[data-scroll]').forEach(each);
         };
         attach(document.body);
         new MutationObserver((records) => {
             for (const r of records) r.addedNodes.forEach((n) => n.nodeType === 1 && n.isConnected && attach(n));
         }).observe(document.body, { childList: true, subtree: true });
     },
+
+    scrollSeen: new IntersectionObserver((entries) => entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        ui.scrollSeen.unobserve(e.target);
+        ui.scrollbar(e.target);
+    })),
 
     anchor(el) {
         if (!/(^|\s)(relative|absolute|fixed|sticky)(\s|$)/.test(el.className)) el.classList.add('relative');
@@ -1399,7 +1431,7 @@ Object.assign(ui, {
             document.addEventListener('keydown', (e) => {
                 const typing = e.target.matches?.(TEXT_FIELD);
                 if (typing && !e.metaKey && !e.ctrlKey && e.key.length === 1) ui.cursor.show(false);
-                else if (e.key === 'Tab' || (!typing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key))) ui.cursor.show(false);
+                else if (e.key === 'Tab' || (!typing && ui.caret.moves.has(e.key))) ui.cursor.show(false);
             }, true);
             document.addEventListener('fullscreenchange', () => ui.layer().appendChild(el));
             window.addEventListener('blur', () => ui.cursor.show(false));
@@ -1650,10 +1682,12 @@ Object.assign(ui, {
         after: null,
         field: null,
         jump: false,
+        follow: false,
         frame: 0,
         at: { x: 0, y: 0 },
         watch: null,
         drawable: 'input:not([type]), input[type=text], input[type=password], input[type=search], input[type=email], input[type=url], input[type=tel], textarea:not(.xterm-helper-textarea)',
+        moves: new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']),
         copied: ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariantNumeric', 'fontFeatureSettings', 'fontKerning', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textTransform', 'textIndent', 'textAlign', 'tabSize'],
 
         init() {
@@ -1677,8 +1711,14 @@ Object.assign(ui, {
             const q = () => k.request();
             k.watch = new ResizeObserver(q);
             document.addEventListener('selectionchange', q);
-            document.addEventListener('input', q, true);
-            document.addEventListener('keydown', q, true);
+            document.addEventListener('input', (e) => {
+                if (e.target === k.field) k.follow = true;
+                k.request();
+            }, true);
+            document.addEventListener('keydown', (e) => {
+                if (e.target === k.field && k.moves.has(e.key)) k.follow = true;
+                k.request();
+            }, true);
             document.addEventListener('pointerup', q, true);
             document.addEventListener('scroll', (e) => {
                 if (e.target === document || e.target.contains(k.field)) k.request();
@@ -1734,9 +1774,23 @@ Object.assign(ui, {
             };
         },
 
+        reveal(f, p) {
+            const cs = getComputedStyle(f);
+            const line = parseFloat(cs.lineHeight) || p.h;
+            const y = p.y - f.clientTop;
+            const top = y - (line - p.h) / 2 - parseFloat(cs.paddingTop);
+            const bottom = y + (line + p.h) / 2 + parseFloat(cs.paddingBottom) - f.clientHeight;
+            const from = f.scrollTop;
+            if (bottom > 0) f.scrollTop += Math.ceil(bottom);
+            else if (top < 0) f.scrollTop += Math.floor(top);
+            return { ...p, y: p.y - (f.scrollTop - from) };
+        },
+
         place() {
             const k = ui.caret;
             const f = k.field;
+            const follow = k.follow;
+            k.follow = false;
             if (!f || !f.isConnected || f.selectionStart !== f.selectionEnd) {
                 k.el.style.opacity = '0';
                 return;
@@ -1744,7 +1798,7 @@ Object.assign(ui, {
             const r = f.getBoundingClientRect();
             const moved = r.left !== k.at.x || r.top !== k.at.y;
             k.at = { x: r.left, y: r.top };
-            const p = k.measure(f);
+            const p = follow && f.tagName === 'TEXTAREA' ? k.reveal(f, k.measure(f)) : k.measure(f);
             const dpr = devicePixelRatio || 1;
             const x = Math.round((r.left + p.x - 1.25) * dpr) / dpr;
             const y = Math.round((r.top + p.y) * dpr) / dpr;

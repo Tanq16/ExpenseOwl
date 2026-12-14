@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 )
 
 type Access struct {
@@ -154,5 +154,5 @@ func (a *Auth) HandleListMySpaces(w http.ResponseWriter, r *http.Request, acc Ac
 	a.mu.Lock()
 	spaces := a.userSpacesLocked(acc.User.ID)
 	a.mu.Unlock()
-	httpjson.Write(w, r, http.StatusOK, spaces)
+	respond.JSON(w, r, http.StatusOK, spaces)
 }

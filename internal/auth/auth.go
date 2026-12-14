@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tanq16/expenseowl/internal/httpjson"
+	"github.com/tanq16/expenseowl/internal/respond"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -55,6 +55,7 @@ type Config struct {
 	Dir            string
 	Multi          bool
 	TrustedProxies []netip.Prefix
+	OnSpaceDeleted func(id string)
 }
 
 type User struct {
@@ -121,18 +122,17 @@ type pendingLogin struct {
 }
 
 type Auth struct {
-	cfg            Config
-	mu             sync.Mutex
-	hashes         chan struct{}
-	users          map[string]*User
-	sessions       map[string]*Session
-	tokens         map[string]*Token
-	spaces         map[string]*Space
-	logins         map[string]*pendingLogin
-	events         []Event
-	setupToken     string
-	dirty          bool
-	onSpaceDeleted func(spaceID string)
+	cfg        Config
+	mu         sync.Mutex
+	hashes     chan struct{}
+	users      map[string]*User
+	sessions   map[string]*Session
+	tokens     map[string]*Token
+	spaces     map[string]*Space
+	logins     map[string]*pendingLogin
+	events     []Event
+	setupToken string
+	dirty      bool
 }
 
 func New(cfg Config) (*Auth, error) {
@@ -172,12 +172,6 @@ func New(cfg Config) (*Auth, error) {
 	a.openSetup()
 	go a.sweepLoop()
 	return a, nil
-}
-
-func (a *Auth) SetOnSpaceDeleted(fn func(spaceID string)) {
-	a.mu.Lock()
-	a.onSpaceDeleted = fn
-	a.mu.Unlock()
 }
 
 func (a *Auth) HasSpace(spaceID string) bool {
@@ -226,7 +220,7 @@ func (a *Auth) saveLogged(name string) {
 
 func (a *Auth) failSave(w http.ResponseWriter, r *http.Request, file string, err error) {
 	slog.Error("failed to save auth state", "file", file, "err", err)
-	replyError(w, r, http.StatusInternalServerError, "Failed to save changes")
+	respond.Error(w, r, http.StatusInternalServerError, "Failed to save changes")
 }
 
 func writeJSON(dir, name string, v any) error {
@@ -338,8 +332,4 @@ func randomSecret() string {
 func readAuthJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBody)
 	return json.UnmarshalRead(r.Body, dst)
-}
-
-func replyError(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	httpjson.Write(w, r, status, map[string]string{"error": msg})
 }

@@ -184,6 +184,14 @@ type AnalysisInsights struct {
 	ConsistentItems []ConsistentItem `json:"consistentItems"`
 }
 
+type Carry struct {
+	Opening  float64  `json:"opening"`
+	Closing  float64  `json:"closing"`
+	PrevNet  *float64 `json:"prevNet"`
+	AsOf     string   `json:"asOf,omitempty"`
+	Earliest string   `json:"earliest,omitempty"`
+}
+
 type AnalysisResult struct {
 	Period              string              `json:"period"`
 	StartDate           string              `json:"startDate"`
@@ -192,6 +200,7 @@ type AnalysisResult struct {
 	Category            string              `json:"category,omitempty"`
 	AvailableCurrencies []string            `json:"availableCurrencies"`
 	Summary             AnalysisSummary     `json:"summary"`
+	Carry               Carry               `json:"carry"`
 	Series              []SeriesPoint       `json:"series"`
 	Categories          []CategoryBreakdown `json:"categories"`
 	Insights            AnalysisInsights    `json:"insights"`

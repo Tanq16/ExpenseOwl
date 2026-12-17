@@ -545,9 +545,9 @@ function rowCheck(checked, label, attrs) {
 
 function cycleBar(cycle) {
     if (!cycle) return '';
-    return `<span class="inline-flex items-center gap-0.5 rounded-full bg-mantle p-1">
+    return `<span class="inline-flex items-center gap-0.5 rounded-full bg-mantle p-1 max-sm:flex-1">
         ${ui.iconButton('chevron-left', { tip: 'Previous cycle', size: 'sm', action: 'cycle-prev' })}
-        <span class="px-2 text-sm font-medium text-text whitespace-nowrap">${ui.esc(cycle.label)}<span class="ml-2 text-xs font-normal text-overlay1 folded:hidden">${ui.esc(ui.fmtRange(cycle.startDate, cycle.endDate))}</span></span>
+        <span class="px-2 text-sm font-medium text-text whitespace-nowrap max-sm:flex-1 max-sm:text-center">${ui.esc(cycle.label)}<span class="ml-2 text-xs font-normal text-overlay1 folded:hidden">${ui.esc(ui.fmtRange(cycle.startDate, cycle.endDate))}</span></span>
         ${ui.iconButton('chevron-right', { tip: 'Next cycle', size: 'sm', action: 'cycle-next' })}
         ${ui.button('Today', { variant: 'ghost', size: 'sm', action: 'cycle-today' })}
     </span>`;
@@ -1152,15 +1152,44 @@ function openImportModal() {
     });
 }
 
+const SCOPE_WORD = { cycle: 'this cycle', '6_months': 'over 6 months', ytd: 'this year', '1_year': 'over 12 months' };
+const PREV_WORD = { cycle: 'last cycle', '6_months': 'previous 6 months', ytd: 'last year', '1_year': 'previous 12 months' };
+const signTone = (v) => (v < 0 ? 'red' : 'green');
+const signed = (v, cur) => `${v < 0 ? '−' : '+'}${fmtMoney(Math.abs(v), cur)}`;
+
+function carryStrip({ carry: c, currency: cur, summary }, period) {
+    const op = (icon) => `<span class="grid size-10 shrink-0 place-items-center rounded-full bg-surface0 text-overlay1 max-sm:hidden"><i data-icon="${icon}" class="size-4"></i></span>`;
+    const part = (label, value, tone, hint, { total = false } = {}) => `<div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 sm:block sm:text-center ${total ? 'max-sm:border-t max-sm:border-surface1 max-sm:pt-3' : ''}">
+        <dt class="truncate text-sm text-subtext0 sm:text-xs sm:text-overlay1">${label}</dt>
+        <dd class="row-span-2 truncate text-right font-display tabular-nums ${total ? 'text-2xl' : 'text-lg'} sm:text-center sm:text-2xl ${ui.tone.text(tone)}">${value}</dd>
+        ${hint ? `<dd class="truncate text-xs text-overlay1 tabular-nums sm:mt-0.5">${hint}</dd>` : ''}
+    </div>`;
+    if (period === 'all_time') {
+        return `<section class="${ui.cls.panel} p-4 sm:p-5"><dl class="flex items-center gap-3 sm:justify-center">${op('wallet')}<div class="min-w-0 flex-1 sm:flex-none">${part('Carried forward', ui.esc(fmtMoney(c.closing, cur)), signTone(c.closing), c.earliest ? `Since ${ui.esc(ui.fmtDate(c.earliest))}` : '')}</div></dl></section>`;
+    }
+    const net = summary.netCashflow;
+    const gain = net >= 0;
+    const change = c.opening > 0 ? ((c.closing - c.opening) / c.opening) * 100 : null;
+    return `<section class="${ui.cls.panel} px-4 py-3.5 sm:px-6 sm:py-5">
+        <dl class="flex flex-col gap-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center sm:gap-x-4">
+            ${part('Brought forward', ui.esc(fmtMoney(c.opening, cur)), 'neutral', c.asOf ? `Balance on ${ui.esc(ui.fmtDate(c.asOf))}` : '')}
+            ${op(gain ? 'plus' : 'minus')}
+            ${part(`${gain ? 'Gained' : 'Lost'} ${SCOPE_WORD[period]}`, `<span class="sm:hidden">${gain ? '+' : '−'}</span>${ui.esc(fmtMoney(Math.abs(net), cur))}`, signTone(net), c.prevNet === null ? '' : `<span class="${ui.tone.text(signTone(c.prevNet))}">${ui.esc(signed(c.prevNet, cur))}</span> ${PREV_WORD[period]}`)}
+            ${op('equal')}
+            ${part('Carried forward', ui.esc(fmtMoney(c.closing, cur)), signTone(c.closing), change === null ? '' : `<span class="${ui.tone.text(signTone(change))}">${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(1)}%</span> from brought forward`, { total: true })}
+        </dl>
+    </section>`;
+}
+
 const pages = {
     ...authUI.pages,
     overview: {
         nav: ['Overview', 'layout-dashboard'],
         render() {
             if (!state.spaceId) return noSpacePage('Overview');
-            return pinnedPage(pageHead('Overview', `<span data-ov-period class="flex flex-wrap items-center gap-3"></span>
-                    <span data-ov-filters class="ml-auto flex items-center gap-2"></span>
-                    ${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
+            return pinnedPage(pageHead('Overview', `<span data-ov-period class="flex flex-wrap items-center gap-3 max-sm:contents"></span>
+                    <span data-ov-filters class="ml-auto flex items-center gap-2 max-sm:contents"></span>
+                    <span class="max-sm:ml-auto">${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}</span>`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1170,7 +1199,7 @@ const pages = {
             const draw = async () => {
                 const isCycle = ov.period === 'cycle';
                 const periodHost = el.querySelector('[data-ov-period]');
-                periodHost.innerHTML = `${ui.segmented({ name: 'ov-period', value: ov.period, ground: true, options: [
+                periodHost.innerHTML = `${ui.segmented({ name: 'ov-period', value: ov.period, ground: true, stretch: true, options: [
                     { value: 'cycle', label: 'Cycle' },
                     { value: '6_months', label: '6M' },
                     { value: 'ytd', label: 'YTD' },
@@ -1199,7 +1228,6 @@ const pages = {
                 refitBar(el);
 
                 const s = data.summary;
-                const netTone = s.netCashflow >= 0 ? 'green' : 'red';
                 const expCats = data.categories.filter((c) => c.type === 'expense');
 
                 const categoriesHtml = expCats.length ? `<ul class="flex flex-col gap-1">${expCats.map((c) => `<li><button type="button" data-ov-cat="${ui.esc(c.category)}" class="flex w-full flex-col gap-1.5 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
@@ -1252,12 +1280,12 @@ const pages = {
 
                 const body = el.querySelector('[data-overview-body]');
                 body.innerHTML = `
-                    <div class="grid grid-cols-2 gap-3 ${isCycle ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}">
+                    <div class="grid grid-cols-2 gap-3 ${isCycle ? '' : 'lg:grid-cols-3'}">
                         ${statTile('arrow-down-left', 'green', 'Income', fmtMoney(s.totalIncome, data.currency))}
                         ${statTile('arrow-up-right', 'red', 'Expenses', fmtMoney(s.totalExpense, data.currency))}
-                        <div class="${isCycle ? 'max-lg:col-span-2' : ''}">${statTile('scale', netTone, 'Net', fmtMoney(Math.abs(s.netCashflow), data.currency))}</div>
-                        ${isCycle ? '' : statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}
+                        ${isCycle ? '' : `<div class="max-lg:col-span-2">${statTile('piggy-bank', 'mauve', 'Avg Monthly Spend', fmtMoney(s.avgMonthlySpend, data.currency), 'neutral')}</div>`}
                     </div>
+                    ${carryStrip(data, ov.period)}
                     <div class="grid gap-4 lg:min-h-80 lg:flex-1 lg:grid-cols-12 lg:grid-rows-1">
                         <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-7 lg:min-h-0">
                             <header class="flex items-center justify-between gap-2">
@@ -1377,7 +1405,7 @@ const pages = {
         render() {
             if (!state.spaceId) return noSpacePage('Transactions');
             const tv = state.txView;
-            return pinnedPage(pageHead('Transactions', `<span data-tx-period class="flex flex-wrap items-center gap-3"></span>
+            return pinnedPage(pageHead('Transactions', `<span data-tx-period class="flex flex-wrap items-center gap-3 max-sm:contents"></span>
                     <span class="min-w-48 max-w-md flex-1">${ui.search({ name: 'tx-search', value: tv.search, placeholder: 'Search transactions' })}</span>
                     <span class="relative inline-flex">${ui.button('Filter', { icon: 'list-filter', collapse: true, action: 'tx-filter-open', attrs: 'aria-haspopup="dialog"' })}<span data-filter-count hidden class="pointer-events-none absolute -top-1.5 -right-1.5 ${ui.cls.count} bg-mauve text-crust"></span></span>
                     ${ui.select({ name: 'tx-sort', value: `${tv.sortBy}:${tv.sortDir}`, pill: true, collapse: true, icon: 'arrow-down-up', options: [

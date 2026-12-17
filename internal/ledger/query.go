@@ -297,17 +297,34 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		startDate = formatYMD(time.Date(today.Year(), today.Month()-5, 1, 0, 0, 0, 0, time.UTC))
 	}
 
+	prevStart, prevEnd := previousSpan(period, startDate, s.cfg.CycleStartDay, s.cfg.CycleLabel)
+
 	var filtered []Transaction
-	var earliestYMD, latestYMD string
+	var earliestYMD, latestYMD, historyYMD, firstYMD string
+	var opening, prevNet float64
 	for _, tx := range all {
 		if tx.Currency != activeCurrency {
 			continue
 		}
+		d := localYMD(tx.Date, tzOffsetMin)
+		if historyYMD == "" || d < historyYMD {
+			historyYMD = d
+		}
 		if category != "" && !strings.EqualFold(tx.Category, category) {
 			continue
 		}
-		d := localYMD(tx.Date, tzOffsetMin)
+		if firstYMD == "" || d < firstYMD {
+			firstYMD = d
+		}
+		signed := tx.Amount
+		if tx.Type != TypeIncome {
+			signed = -signed
+		}
+		if prevStart != "" && d >= prevStart && d <= prevEnd {
+			prevNet += signed
+		}
 		if startDate != "" && d < startDate {
+			opening += signed
 			continue
 		}
 		if endDate != "" && d > endDate {
@@ -322,7 +339,16 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		}
 	}
 
-	if startDate == "" {
+	carry := Carry{Earliest: firstYMD}
+	if startDate != "" {
+		carry.Opening = round2(opening)
+		if st, err := parseYMD(startDate); err == nil {
+			carry.AsOf = formatYMD(st.AddDate(0, 0, -1))
+		}
+		if prevStart != "" && historyYMD != "" && historyYMD[:7] <= prevStart[:7] {
+			carry.PrevNet = new(round2(prevNet))
+		}
+	} else {
 		startDate = earliestYMD
 		endDate = latestYMD
 	}
@@ -480,6 +506,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 	if totalIncome > 0 {
 		savingsRate = round2(((totalIncome - totalExpense) / totalIncome) * 100)
 	}
+	carry.Closing = round2(carry.Opening + totalIncome - totalExpense)
 
 	return AnalysisResult{
 		Period:              period,
@@ -497,6 +524,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 			AvgMonthlyIncome: round2(totalIncome / float64(monthCount)),
 			AvgMonthlySpend:  round2(totalExpense / float64(monthCount)),
 		},
+		Carry:      carry,
 		Series:     series,
 		Categories: categories,
 		Insights: AnalysisInsights{
@@ -505,6 +533,24 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		},
 		Recent: recent,
 	}, nil
+}
+
+func previousSpan(period, startYMD string, cycleStartDay int, cycleLabel string) (string, string) {
+	start, err := parseYMD(startYMD)
+	if err != nil {
+		return "", ""
+	}
+	end := formatYMD(start.AddDate(0, 0, -1))
+	switch period {
+	case "cycle":
+		c := CurrentCycle(end, cycleStartDay, cycleLabel)
+		return c.StartDate, c.EndDate
+	case "6_months":
+		return formatYMD(start.AddDate(0, -6, 0)), end
+	case "ytd", "1_year":
+		return formatYMD(start.AddDate(-1, 0, 0)), end
+	}
+	return "", ""
 }
 
 func round2(v float64) float64 {

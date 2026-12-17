@@ -15,7 +15,7 @@ PDFJS_VERSION    := 6.5.438
 
 ICONS := archive archive-restore arrow-down-left arrow-down-up arrow-up-right calendar calendar-x \
   chart-line chart-pie check chevron-down chevron-left chevron-right chevron-up chevrons-up-down \
-  circle-alert circle-check circle-help coins copy ellipsis external-link eye eye-off \
+  circle-alert circle-check circle-help coins copy ellipsis equal external-link eye eye-off \
   file-spreadsheet file-text file-up file-x folder folder-open image info key-round layers \
   layout-dashboard list-filter loader-circle lock log-out minus move-horizontal move-vertical \
   paperclip pause pencil piggy-bank play plus receipt-text refresh-cw repeat scale scroll-text \

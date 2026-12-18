@@ -41,6 +41,6 @@ An agent token lets a script or tool use the ExpenseOwl API as the user who crea
 
 - **Shown once:** The full token is shown at creation and never again. It looks like `expenseowl_<id>_<secret>`.
 - **Use:** Send it as `Authorization: Bearer <token>`.
-- **Access:** A token reaches every ledger its user is a member of, with the same full access. It cannot change the user's password, 2FA, or tokens.
+- **Access:** A token reaches every ledger its user is a member of, with the user's access in each. A token from a **View only** member can read that ledger but not change it. It cannot change the user's password, 2FA, or tokens.
 - **Revoking:** The user revokes their own tokens in Settings, and the admin can revoke any token from **Tokens**.
 - **Stops working:** When it expires, is revoked, or its user is locked or deleted.

@@ -34,7 +34,8 @@ The admin pages call a ledger an "account". A personal account and a shared acco
 
 - **New shared account:** Creates a shared ledger with a name and at least one member.
 - **Rename:** Changes the name members see in the ledger switcher. Both kinds of ledger can be renamed.
-- **Add member:** Gives an existing user full access to a shared ledger. Personal ledgers never take a second member.
+- **Add member:** Adds an existing user to a shared ledger with **Can edit** or **View only** access. Personal ledgers never take a second member.
+- **Access:** Each member row on a shared ledger has a picker that switches the member between **Can edit** and **View only**.
 - **Remove member:** Takes a user's access away. Their past entries stay in the ledger. Removing the last member deletes the ledger and its data.
 - **Delete:** Permanently deletes a shared ledger, its transactions, and its attachments. A personal ledger is only deleted by deleting its user.
 

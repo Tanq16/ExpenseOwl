@@ -19,7 +19,7 @@ It exists to track spending, income, and recurring bills quickly on a homelab or
 
 ## Features
 
-- **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
+- **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers with edit or view-only members, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens.
 - **Overview and analysis**: One dashboard over the current billing cycle, `6M`, `YTD`, `1Y`, or `All`, with income, expense, and net totals, a category doughnut for a cycle or an Income vs. Expense chart for longer periods, category breakdown, recent activity, largest expenses, and consistent spend insights. The billing cycle start day (`1-31`) is configurable, with start-month or end-month labeling.
 - **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes ranked by matched words, independent date and amount sorting, bulk edits of type, category, and tags, bulk delete, and sticky "Add more" batch entry.
 - **Categories and tags**: One category list shared by income and expenses, starting from `Uncategorized`, with new categories created straight from the category picker and tag autocomplete from tags already in use.

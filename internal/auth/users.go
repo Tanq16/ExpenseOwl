@@ -23,6 +23,7 @@ type UserSpaceSummary struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	Perm Perm   `json:"perm"`
 }
 
 type UserView struct {
@@ -40,7 +41,7 @@ type UserView struct {
 func (a *Auth) userViewLocked(u *User) UserView {
 	spaces := make([]UserSpaceSummary, 0)
 	for _, sv := range a.userSpacesLocked(u.ID) {
-		spaces = append(spaces, UserSpaceSummary{ID: sv.ID, Kind: sv.Kind, Name: sv.Name})
+		spaces = append(spaces, UserSpaceSummary{ID: sv.ID, Kind: sv.Kind, Name: sv.Name, Perm: sv.Perm})
 	}
 	sessions := 0
 	for _, s := range a.sessions {
@@ -87,6 +88,7 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 		SpaceMode string `json:"spaceMode"`
 		SpaceID   string `json:"spaceId"`
 		SpaceName string `json:"spaceName"`
+		SpacePerm string `json:"spacePerm"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
 		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
@@ -103,6 +105,15 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 	if in.SpaceMode != "personal" && in.SpaceMode != "existing" && in.SpaceMode != "new_shared" {
 		respond.Error(w, r, http.StatusBadRequest, "Invalid account assignment mode")
 		return
+	}
+	joinPerm := Write
+	if in.SpaceMode == "existing" {
+		p, ok := parsePerm(in.SpacePerm)
+		if !ok {
+			respond.Error(w, r, http.StatusBadRequest, "Access must be read or write")
+			return
+		}
+		joinPerm = p
 	}
 	if in.SpaceMode == "new_shared" {
 		if msg := validateSpaceName(in.SpaceName); msg != "" {
@@ -160,7 +171,7 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 			Members: map[string]Perm{u.ID: Write},
 		}
 	case "existing":
-		targetSpace.Members[u.ID] = Write
+		targetSpace.Members[u.ID] = joinPerm
 	case "new_shared":
 		createdSpaceID = uuid.New().String()
 		a.spaces[createdSpaceID] = &Space{
@@ -507,9 +518,15 @@ func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request,
 	id := r.PathValue("id")
 	var in struct {
 		UserID string `json:"userId"`
+		Perm   string `json:"perm"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
 		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	perm, ok := parsePerm(in.Perm)
+	if !ok {
+		respond.Error(w, r, http.StatusBadRequest, "Access must be read or write")
 		return
 	}
 
@@ -532,7 +549,7 @@ func (a *Auth) HandleAdminSpaceAddMember(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	prevPerm, existed := sp.Members[u.ID]
-	sp.Members[u.ID] = Write
+	sp.Members[u.ID] = perm
 	if err := a.saveFileLocked("spaces.json"); err != nil {
 		if existed {
 			sp.Members[u.ID] = prevPerm

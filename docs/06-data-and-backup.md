@@ -40,7 +40,7 @@ Any member can back up the ledger they are in from **Settings**, under the **Led
 
 - **Export CSV:** Transactions as a spreadsheet. It carries no attachments or recurring rules.
 - **Full ZIP Backup:** The ledger's `config.json`, every year file, and every attachment, as `expenseowl-backup.zip`.
-- **Restore ZIP:** Loads a ZIP backup into the current ledger.
+- **Restore ZIP:** Loads a ZIP backup into the current ledger. A **View only** member does not have it.
 
 A restore replaces rather than merges:
 

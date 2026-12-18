@@ -52,7 +52,7 @@ In the admin's **Users** page, choose **New User**, enter a username, and pick w
 | Choice | What it creates |
 |---|---|
 | **Personal account** | A private ledger only this user can see |
-| **Join shared account** | No new ledger. The user joins an existing shared ledger |
+| **Join shared account** | No new ledger. The user joins an existing shared ledger with **Can edit** or **View only** access |
 | **New shared account** | A new shared ledger, named here, with this user as its first member |
 
 A user gets a personal ledger only through the first choice, at creation. [03-ledgers.md](03-ledgers.md) covers how personal and shared ledgers differ.

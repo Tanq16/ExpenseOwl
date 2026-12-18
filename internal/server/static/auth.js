@@ -1,5 +1,6 @@
 const authUI = {
     loginNotice: '',
+    access: [{ value: 'write', label: 'Can edit', icon: 'pencil' }, { value: 'read', label: 'View only', icon: 'eye' }],
 
     settingRow(label, hint, control) {
         return `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
@@ -560,7 +561,7 @@ const authUI = {
                                     ${u.mustChangePassword ? ui.chip('Temp password', { tone: 'yellow', icon: 'key-round' }) : ''}
                                 </div>
                                 <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-overlay1">
-                                    ${u.spaces.length ? u.spaces.map((sp) => ui.chip(sp.name, { tone: sp.kind === 'shared' ? 'mauve' : 'neutral', icon: sp.kind === 'shared' ? 'users' : 'user-round' })).join('') : '<span class="text-peach">No ledger assigned</span>'}
+                                    ${u.spaces.length ? u.spaces.map((sp) => ui.chip(sp.name, { tone: sp.kind === 'shared' ? 'mauve' : 'neutral', icon: sp.perm === 'read' ? 'eye' : sp.kind === 'shared' ? 'users' : 'user-round', tip: sp.perm === 'read' ? 'View only' : '' })).join('') : '<span class="text-peach">No ledger assigned</span>'}
                                     <span class="ml-1 font-mono">${u.sessionCount} session${u.sessionCount === 1 ? '' : 's'} · ${u.tokenCount} token${u.tokenCount === 1 ? '' : 's'}</span>
                                 </div>
                             </div>
@@ -573,6 +574,7 @@ const authUI = {
                     const sharedSpaces = spaces.filter((s) => s.kind === 'shared');
                     let mode = 'personal';
                     let chosenSpace = sharedSpaces[0]?.id || '';
+                    let joinPerm = 'write';
                     const m = ui.modal.open({
                         title: 'New user',
                         icon: 'user-plus',
@@ -584,7 +586,7 @@ const authUI = {
                                 { value: 'existing', label: 'Join shared account', icon: 'users', hint: sharedSpaces.length ? 'Share an existing household ledger' : 'No shared accounts exist yet', disabled: !sharedSpaces.length },
                                 { value: 'new_shared', label: 'New shared account', icon: 'layers', hint: 'Start a shared ledger with this user' },
                             ] }), { group: true })}
-                            <div data-nu-existing class="hidden">${sharedSpaces.length ? ui.field('Shared account', ui.select({ name: 'nu-space', value: chosenSpace, options: sharedSpaces.map((s) => ({ value: s.id, label: s.name })) })) : ''}</div>
+                            <div data-nu-existing class="hidden flex-col gap-4">${sharedSpaces.length ? `${ui.field('Shared account', ui.select({ name: 'nu-space', value: chosenSpace, options: sharedSpaces.map((s) => ({ value: s.id, label: s.name })) }))}${ui.field('Access', ui.segmented({ name: 'nu-perm', value: joinPerm, full: true, options: authUI.access }), { group: true })}` : ''}</div>
                             <div data-nu-shared-name class="hidden">${ui.field('Shared account name', ui.input({ name: 'nu-space-name', placeholder: 'Household, Family...' }))}</div>
                         </form>`,
                         footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Create', { variant: 'primary', type: 'submit', attrs: 'form="adm-new-user" data-nu-submit' })}`,
@@ -592,10 +594,14 @@ const authUI = {
                     m.el.addEventListener('ui-change', (e) => {
                         if (e.detail.name === 'nu-mode') {
                             mode = e.detail.value;
-                            m.el.querySelector('[data-nu-existing]').classList.toggle('hidden', mode !== 'existing');
+                            const existing = m.el.querySelector('[data-nu-existing]');
+                            existing.classList.toggle('hidden', mode !== 'existing');
+                            existing.classList.toggle('flex', mode === 'existing');
                             m.el.querySelector('[data-nu-shared-name]').classList.toggle('hidden', mode !== 'new_shared');
                         } else if (e.detail.name === 'nu-space') {
                             chosenSpace = e.detail.value;
+                        } else if (e.detail.name === 'nu-perm') {
+                            joinPerm = e.detail.value;
                         }
                     });
                     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
@@ -617,6 +623,7 @@ const authUI = {
                                 spaceMode: mode,
                                 spaceId: mode === 'existing' ? chosenSpace : '',
                                 spaceName: mode === 'new_shared' ? spNameEl.value.trim() : '',
+                                spacePerm: mode === 'existing' ? joinPerm : '',
                             });
                             m.close();
                             await draw();
@@ -716,9 +723,12 @@ const authUI = {
                             </header>
                             <section class="flex flex-col gap-2">
                                 <p class="${ui.cls.label}">Members</p>
-                                <div class="flex flex-wrap gap-1.5">
-                                    ${sp.members.map((m) => ui.chip(m.username, { avatar: authUI.userTone(m.username), remove: shared ? 'sp-rm-mem' : '', attrs: `data-sp="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}"` })).join('')}
-                                </div>
+                                ${shared ? `<ul class="flex flex-col gap-1">${sp.members.map((m) => `<li class="flex items-center gap-2">
+                                    ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
+                                    <span class="min-w-0 flex-1 truncate text-sm text-text">${ui.esc(m.username)}</span>
+                                    ${ui.select({ name: `sp-perm:${sp.id}:${m.id}`, value: m.perm, pill: true, size: 'sm', options: authUI.access })}
+                                    ${ui.iconButton('user-minus', { tip: `Remove ${m.username}`, size: 'sm', variant: 'danger', action: 'sp-rm-mem', attrs: `data-sp="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-value="${ui.esc(m.username)}"` })}
+                                </li>`).join('')}</ul>` : `<div class="flex flex-wrap gap-1.5">${sp.members.map((m) => ui.chip(m.username, { avatar: authUI.userTone(m.username) })).join('')}</div>`}
                             </section>
                             ${shared ? `<footer class="mt-auto flex items-center gap-2 pt-1">
                                 ${canAdd ? ui.button('Add member', { icon: 'user-plus', size: 'sm', attrs: `data-sp-add-mem="${ui.esc(sp.id)}"` }) : ''}
@@ -776,6 +786,20 @@ const authUI = {
                     });
                 });
 
+                host.addEventListener('ui-change', async (e) => {
+                    const [kind, spaceId, userId] = e.detail.name.split(':');
+                    if (kind !== 'sp-perm') return;
+                    const member = spaces.find((s) => s.id === spaceId)?.members.find((x) => x.id === userId);
+                    if (!member || member.perm === e.detail.value) return;
+                    try {
+                        await api.post(`/api/admin/spaces/${spaceId}/members`, { userId, perm: e.detail.value });
+                        ui.toast('Access updated', { tone: 'green', icon: 'circle-check' });
+                    } catch (err) {
+                        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                    }
+                    draw();
+                });
+
                 ui.on('sp-rm-mem', async (b) => {
                     const sp = spaces.find((s) => s.id === b.dataset.sp);
                     if (!sp) return;
@@ -826,18 +850,22 @@ const authUI = {
                         const available = users.filter((u) => !existing.has(u.id));
                         if (!available.length) return;
                         let chosen = available[0].id;
+                        let perm = 'write';
                         const m = ui.modal.open({
                             title: `Add member to ${sp.name}`,
                             icon: 'user-plus',
                             size: 'sm',
-                            body: `<form id="sp-mem-form" novalidate class="pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}</form>`,
+                            body: `<form id="sp-mem-form" novalidate class="flex flex-col gap-4 pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}${ui.field('Access', ui.segmented({ name: 'sp-mem-perm', value: perm, full: true, options: authUI.access }), { group: true })}</form>`,
                             footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Add', { variant: 'primary', type: 'submit', attrs: 'form="sp-mem-form"' })}`,
                         });
-                        m.el.addEventListener('ui-change', (ev) => { if (ev.detail.name === 'sp-mem-user') chosen = ev.detail.value; });
+                        m.el.addEventListener('ui-change', (ev) => {
+                            if (ev.detail.name === 'sp-mem-user') chosen = ev.detail.value;
+                            else if (ev.detail.name === 'sp-mem-perm') perm = ev.detail.value;
+                        });
                         m.el.addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) m.close(); });
                         m.el.querySelector('#sp-mem-form').addEventListener('submit', async (ev) => {
                             ev.preventDefault();
-                            await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen });
+                            await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen, perm });
                             m.close();
                             ui.toast('Member added', { tone: 'green', icon: 'circle-check' });
                             draw();

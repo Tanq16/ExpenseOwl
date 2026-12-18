@@ -31,6 +31,9 @@ const state = {
 
 const currentSpace = () => state.me?.spaces?.find((s) => s.id === state.spaceId) || null;
 const isSharedSpace = () => (currentSpace()?.members?.length || 0) > 1;
+const canWrite = () => currentSpace()?.perm === 'write';
+const headAdd = (label, action) => (canWrite() ? ui.button(label, { icon: 'plus', variant: 'primary', action, collapse: true }) : ui.chip('View only', { icon: 'eye' }));
+const emptyAdd = (label, action) => (canWrite() ? ui.button(label, { icon: 'plus', variant: 'primary', size: 'sm', action }) : '');
 const memberName = (uid) => currentSpace()?.members?.find((m) => m.id === uid)?.username || '';
 const userAvatar = (uid, size = 'size-6 text-[11px]') => {
     if (!isSharedSpace() || !uid) return '';
@@ -836,7 +839,7 @@ function openTransactionDetail(tx) {
             ${tx.notes ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></section>` : ''}
             ${atts ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Attachments</p><ul class="flex flex-col gap-2">${atts}</ul></section>` : ''}
         </div>`,
-        footer: `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}`,
+        footer: canWrite() ? `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}` : '',
     });
 
     m.el.addEventListener('click', async (e) => {
@@ -1189,7 +1192,7 @@ const pages = {
             if (!state.spaceId) return noSpacePage('Overview');
             return pinnedPage(pageHead('Overview', `<span data-ov-period class="flex flex-wrap items-center gap-3 max-sm:contents"></span>
                     <span data-ov-filters class="ml-auto flex items-center gap-2 max-sm:contents"></span>
-                    <span class="max-sm:ml-auto">${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}</span>`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
+                    <span class="max-sm:ml-auto">${headAdd('Add', 'tx-add')}</span>`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1250,7 +1253,7 @@ const pages = {
                             <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
                         </span>
                         <span class="shrink-0 text-right">${renderAmount(tx)}</span>
-                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'receipt-text', title: 'No transactions in this period', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
+                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'receipt-text', title: 'No transactions in this period', hint: canWrite() ? 'Add an expense or income to start tracking.' : '', action: emptyAdd('Add transaction', 'tx-add'), fill: false });
 
                 const insightsHtml = `<div class="flex flex-col gap-5">
                     <section class="flex flex-col gap-2">
@@ -1416,7 +1419,7 @@ const pages = {
                     ] })}
                     <span data-tx-clear class="empty:hidden max-sm:hidden"></span>
                     <span data-tx-cur class="empty:hidden"></span>
-                    <span class="ml-auto">${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}</span>`), `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
+                    <span class="ml-auto">${headAdd('Add', 'tx-add')}</span>`), `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
                     <div data-tx-bulk class="hidden shrink-0 items-center gap-2 px-3 pt-3"></div>
                     <div data-tx-table-host class="relative flex min-h-0 flex-1 flex-col p-2"></div>
                 </section>`);
@@ -1550,27 +1553,28 @@ const pages = {
             const drawTable = (data) => {
                 const host = el.querySelector('[data-tx-table-host]');
                 if (!data.transactions.length) {
-                    host.innerHTML = ui.empty({ icon: 'receipt-text', title: 'No transactions found', hint: 'Try adjusting your filters or add a new transaction.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }) });
+                    host.innerHTML = ui.empty({ icon: 'receipt-text', title: 'No transactions found', hint: canWrite() ? 'Try adjusting your filters or add a new transaction.' : 'Try adjusting your filters.', action: emptyAdd('Add transaction', 'tx-add') });
                     ui.icons(host);
                     return;
                 }
                 const th = 'px-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
                 const allChecked = data.transactions.every((t) => tv.selected.has(t.id));
+                const writable = canWrite();
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
-                        <th class="${th} w-px">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>
+                        ${writable ? `<th class="${th} w-px">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>` : ''}
                         <th class="${th}">Transaction</th>
                         <th class="${th} max-lg:hidden">Tags</th>
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-md:hidden">Date</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th} w-px"></th>
+                        ${writable ? `<th class="${th} w-px"></th>` : ''}
                     </tr></thead>
                     <tbody>${data.transactions.map((tx) => {
                         const checked = tv.selected.has(tx.id);
                         const tags = tx.tags?.length ? `<span class="flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : '';
                         return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
-                            <td class="px-2 py-2.5 sm:px-3">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
+                            ${writable ? `<td class="px-2 py-2.5 sm:px-3">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>` : ''}
                             <td class="px-2 py-2.5 sm:px-3">
                                 <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full min-w-0 rounded-lg text-left ${ui.cls.focus}">
                                     <span class="flex items-center gap-1.5">
@@ -1588,7 +1592,7 @@ const pages = {
                             <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
                             <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
                             <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap">${renderAmount(tx)}</td>
-                            <td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>
+                            ${writable ? `<td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>` : ''}
                         </tr>`;
                     }).join('')}</tbody>
                 </table></div>
@@ -1733,7 +1737,7 @@ const pages = {
         render() {
             if (!state.spaceId) return noSpacePage('Recurring');
             return pinnedPage(pageHead('Recurring', `${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
-                    <span class="ml-auto">${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}</span>`), `<div data-rec-summary class="mb-4 grid shrink-0 grid-cols-2 gap-3 empty:hidden"></div><section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col"><div data-rec-list class="relative flex min-h-0 flex-1 flex-col p-2"></div></section>`);
+                    <span class="ml-auto">${headAdd('New Rule', 'rec-add')}</span>`), `<div data-rec-summary class="mb-4 grid shrink-0 grid-cols-2 gap-3 empty:hidden"></div><section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col"><div data-rec-list class="relative flex min-h-0 flex-1 flex-col p-2"></div></section>`);
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1753,13 +1757,14 @@ const pages = {
 
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
-                    host.innerHTML = ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }) });
+                    host.innerHTML = ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: canWrite() ? 'Recurring rules automatically create transactions up to today.' : '', action: emptyAdd('New Rule', 'rec-add') });
                     ui.icons(host);
                     return;
                 }
                 const th = 'px-2 pt-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
                 const next = (r) => (r.nextDate ? ui.fmtDate(r.nextDate) : r.active ? 'Ended' : 'Paused');
                 const interval = (r) => `${intervalLabel(r)}${r.endDate ? ` until ${ui.fmtDate(r.endDate)}` : ''}`;
+                const writable = canWrite();
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
                         <th class="${th}">Rule</th>
@@ -1767,7 +1772,7 @@ const pages = {
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-sm:hidden">Next</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th} w-px"></th>
+                        ${writable ? `<th class="${th} w-px"></th>` : ''}
                     </tr></thead>
                     <tbody>${filtered.map((r) => `<tr class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl">
                         <td class="px-2 py-2.5 sm:px-3">
@@ -1782,9 +1787,9 @@ const pages = {
                         <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(r.category, { tone: catTone(r.category) })}</td>
                         <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-sm:hidden">${ui.esc(next(r))}</td>
                         <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap font-mono text-sm font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</td>
-                        <td class="px-1 py-1 text-right whitespace-nowrap">${r.active
+                        ${writable ? `<td class="px-1 py-1 text-right whitespace-nowrap">${r.active
                             ? ui.iconButton('pause', { tip: 'Pause', size: 'sm', attrs: `data-rec-pause="${ui.esc(r.id)}"` })
-                            : ui.iconButton('play', { tip: 'Resume', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</td>
+                            : ui.iconButton('play', { tip: 'Resume', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</td>` : ''}
                     </tr>`).join('')}</tbody>
                 </table></div>`;
                 ui.icons(host);
@@ -1852,7 +1857,9 @@ const pages = {
             const panel = (title, body) => `<section class="${ui.cls.panel} flex flex-col gap-4 p-5"><h2 class="font-display text-[16px] font-medium text-text">${title}</h2>${body}</section>`;
             const group = (key, panels) => `<div data-set-tab="${key}" class="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 3xl:grid-cols-4 ${tab === key ? '' : 'hidden'}">${panels}</div>`;
 
-            const ledger = hasSpace ? group('ledger', `
+            const exports = `${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
+                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}`;
+            const ledger = !hasSpace ? '' : !canWrite() ? group('ledger', panel('Export', `<div class="flex flex-wrap gap-2">${exports}</div>`)) : group('ledger', `
                 ${panel('General & Billing Cycle', `
                     ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: currencyOptions() }))}
                     ${authUI.settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
@@ -1865,10 +1872,9 @@ const pages = {
                     </form>`)}
                 ${panel('Import & Export', `<div class="flex flex-wrap gap-2">
                     ${ui.button('Guided Import', { icon: 'file-up', action: 'open-import' })}
-                    ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
-                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}
+                    ${exports}
                     ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
-                </div>`)}`) : '';
+                </div>`)}`);
 
             const account = `<div data-set-tab="account" class="grid items-start gap-4 lg:grid-cols-2 ${tab === 'account' ? '' : 'hidden'}">
                 <div class="flex flex-col gap-4">
@@ -2041,7 +2047,7 @@ const app = {
         }
         state.config = await api.get(spaceUrl('/config'));
         state.currency = state.config.defaultCurrency;
-        await api.post(spaceUrl(`/recurring/materialize?today=${encodeURIComponent(todayYMD())}`), {}).catch(() => {});
+        if (canWrite()) await api.post(spaceUrl(`/recurring/materialize?today=${encodeURIComponent(todayYMD())}`), {}).catch(() => {});
         await loadCycle();
     },
 
@@ -2140,7 +2146,7 @@ const app = {
                     value: s.id,
                     label: s.name,
                     icon: s.kind === 'shared' ? 'users' : 'user-round',
-                    hint: s.kind === 'shared' ? `${s.members.length} members` : 'Personal ledger',
+                    hint: s.kind === 'shared' ? `${s.members.length} members${s.perm === 'read' ? ' · View only' : ''}` : 'Personal ledger',
                 })),
             });
             ui.icons(switcher);

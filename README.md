@@ -115,7 +115,7 @@ Prebuilt static binaries are published on the [Releases](https://github.com/tanq
 
 ### Kubernetes
 
-Community-maintained manifests live under [kubernetes/](kubernetes/).
+Community-maintained manifests live under [docs/99-kubernetes/](docs/99-kubernetes/).
 
 ### Building from Source
 
@@ -137,7 +137,7 @@ make build
 | `-trusted-proxies` | `127.0.0.0/8,::1/128` | Comma-separated CIDRs of reverse proxies allowed to supply `X-Forwarded-For` |
 | `-debug` | `false` | Enable debug logging |
 
-On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view.
+On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view. The [docs/](docs/) folder covers the first run, the admin, ledgers, sign-in, reverse proxies, backups, and moving from v4.
 
 Ledger settings (default currency, billing cycle start day and label, and categories) are configured in the Settings view and persisted inside the `-config` directory. The light/dark theme is saved per browser.
 

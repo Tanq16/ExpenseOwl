@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +27,10 @@ const (
 )
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if fe, ok := errors.AsType[*ledger.FieldError](err); ok {
+		respond.JSON(w, r, http.StatusBadRequest, map[string]string{"error": fe.Msg, "field": fe.Field})
+		return
+	}
 	status := http.StatusInternalServerError
 	msg := "internal server error"
 	if errors.Is(err, ledger.ErrNotFound) {
@@ -54,28 +60,31 @@ func queryToday(r *http.Request) string {
 	return time.Now().UTC().Format("2006-01-02")
 }
 
-func queryTZOffset(r *http.Request) int {
-	v, err := strconv.Atoi(r.URL.Query().Get("tzOffset"))
-	if err != nil {
-		return 0
+func queryLocation(r *http.Request) *time.Location {
+	q := r.URL.Query()
+	if name := q.Get("tz"); name != "" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc
+		}
 	}
-	return v
+	offset, _ := strconv.Atoi(q.Get("tzOffset"))
+	return time.FixedZone("", -offset*60)
 }
 
 func parseTxQuery(r *http.Request) ledger.TransactionQuery {
 	q := r.URL.Query()
 	return ledger.TransactionQuery{
-		StartDate:   q.Get("start"),
-		EndDate:     q.Get("end"),
-		Currency:    q.Get("currency"),
-		Type:        q.Get("type"),
-		Category:    q.Get("category"),
-		Tag:         q.Get("tag"),
-		UserID:      q.Get("user"),
-		Search:      q.Get("q"),
-		SortBy:      q.Get("sortBy"),
-		SortDir:     q.Get("sortDir"),
-		TZOffsetMin: queryTZOffset(r),
+		StartDate: q.Get("start"),
+		EndDate:   q.Get("end"),
+		Currency:  q.Get("currency"),
+		Type:      q.Get("type"),
+		Category:  q.Get("category"),
+		Tag:       q.Get("tag"),
+		UserID:    q.Get("user"),
+		Search:    q.Get("q"),
+		SortBy:    q.Get("sortBy"),
+		SortDir:   q.Get("sortDir"),
+		Loc:       queryLocation(r),
 	}
 }
 
@@ -265,11 +274,7 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request, a a
 		return
 	}
 	w.Header().Set("Content-Type", mime)
-	disp := "attachment"
-	if strings.HasPrefix(mime, "image/") || mime == "application/pdf" {
-		disp = "inline"
-	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename=%q`, disp, att.Filename))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename=%q`, att.Filename))
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	info, err := f.Stat()
 	if err != nil {
@@ -363,13 +368,13 @@ func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request, a
 func (s *Server) handleAnalysis(w http.ResponseWriter, r *http.Request, a auth.Access) {
 	q := r.URL.Query()
 	res, err := s.store.Analyze(a.Space, ledger.AnalysisQuery{
-		Period:      q.Get("period"),
-		StartDate:   q.Get("start"),
-		EndDate:     q.Get("end"),
-		Currency:    q.Get("currency"),
-		Category:    q.Get("category"),
-		Today:       queryToday(r),
-		TZOffsetMin: queryTZOffset(r),
+		Period:    q.Get("period"),
+		StartDate: q.Get("start"),
+		EndDate:   q.Get("end"),
+		Currency:  q.Get("currency"),
+		Category:  q.Get("category"),
+		Today:     queryToday(r),
+		Loc:       queryLocation(r),
 	})
 	if err != nil {
 		writeError(w, r, err)
@@ -442,33 +447,51 @@ func (s *Server) handleImportTransactions(w http.ResponseWriter, r *http.Request
 	respond.JSON(w, r, http.StatusOK, res)
 }
 
-func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
+func readBackupFile(w http.ResponseWriter, r *http.Request) (multipart.File, int64, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, ledger.MaxBackupBytes)
 	if err := r.ParseMultipartForm(ledger.MaxBackupBytes); err != nil {
 		writeError(w, r, fmt.Errorf("%w: backup archive too large or invalid form", ledger.ErrInvalid))
-		return
+		return nil, 0, false
 	}
-	file, _, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, r, fmt.Errorf("%w: missing file field", ledger.ErrInvalid))
+		return nil, 0, false
+	}
+	return file, header.Size, true
+}
+
+func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
+	file, size, ok := readBackupFile(w, r)
+	if !ok {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, ledger.MaxBackupBytes))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
 	author := func(id string) string {
 		if s.auth.IsMember(a.Space, id) {
 			return id
 		}
 		return a.User.ID
 	}
-	res, err := s.store.RestoreBackupZIP(a.Space, author, bytes.NewReader(data), int64(len(data)))
+	res, err := s.store.RestoreBackupZIP(a.Space, author, file, size)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, res)
+}
+
+func (s *Server) handleCheckBackup(w http.ResponseWriter, r *http.Request, a auth.Access) {
+	file, size, ok := readBackupFile(w, r)
+	if !ok {
+		return
+	}
+	defer file.Close()
+	ids, err := ledger.BackupAuthors(file, size)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	others := slices.DeleteFunc(ids, func(id string) bool { return id == a.User.ID || !s.auth.IsMember(a.Space, id) })
+	respond.JSON(w, r, http.StatusOK, map[string][]string{"authors": others})
 }

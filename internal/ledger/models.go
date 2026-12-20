@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -39,6 +40,19 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrInvalid  = errors.New("invalid input")
 )
+
+type FieldError struct {
+	Field string
+	Msg   string
+}
+
+func (e *FieldError) Error() string { return ErrInvalid.Error() + ": " + e.Msg }
+
+func (e *FieldError) Unwrap() error { return ErrInvalid }
+
+func fieldErr(field, format string, args ...any) error {
+	return &FieldError{Field: field, Msg: fmt.Sprintf(format, args...)}
+}
 
 type Config struct {
 	DefaultCurrency string          `json:"defaultCurrency"`
@@ -102,17 +116,17 @@ type Currency struct {
 }
 
 type TransactionQuery struct {
-	StartDate   string
-	EndDate     string
-	Currency    string
-	Type        string
-	Category    string
-	Tag         string
-	UserID      string
-	Search      string
-	SortBy      string
-	SortDir     string
-	TZOffsetMin int
+	StartDate string
+	EndDate   string
+	Currency  string
+	Type      string
+	Category  string
+	Tag       string
+	UserID    string
+	Search    string
+	SortBy    string
+	SortDir   string
+	Loc       *time.Location
 }
 
 type TransactionListResult struct {
@@ -134,13 +148,13 @@ type CycleInfo struct {
 }
 
 type AnalysisQuery struct {
-	Period      string
-	StartDate   string
-	EndDate     string
-	Currency    string
-	Category    string
-	Today       string
-	TZOffsetMin int
+	Period    string
+	StartDate string
+	EndDate   string
+	Currency  string
+	Category  string
+	Today     string
+	Loc       *time.Location
 }
 
 type AnalysisSummary struct {

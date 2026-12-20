@@ -37,10 +37,11 @@ Sign-in needs HTTPS or `localhost`. [05-exposing.md](05-exposing.md) covers why.
 
 ## Agent tokens
 
-An agent token lets a script or tool use the ExpenseOwl API as the user who created it, without a browser session. A user creates one under **Settings**, **Account**, with a name and an expiry of **Never**, **30 days**, or **90 days**.
+An agent token lets a script or tool use the ExpenseOwl API as the user who created it, without a browser session. A user creates one under **Settings**, **Account**, with a name, an expiry of **Never**, **30 days**, or **90 days**, and access of **Read and write** or **Read only**.
 
 - **Shown once:** The full token is shown at creation and never again. It looks like `expenseowl_<id>_<secret>`.
 - **Use:** Send it as `Authorization: Bearer <token>`.
 - **Access:** A token reaches every ledger its user is a member of, with the user's access in each. A token from a **View only** member can read that ledger but not change it. It cannot change the user's password, 2FA, or tokens.
+- **Read only:** A **Read only** token can list and fetch but never change anything, even in a ledger where its user can edit. A change it attempts answers `403`.
 - **Revoking:** The user revokes their own tokens in Settings, and the admin can revoke any token from **Tokens**.
 - **Stops working:** When it expires, is revoked, or its user is locked or deleted.

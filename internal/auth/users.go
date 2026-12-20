@@ -160,22 +160,24 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 	}
 	a.users[u.ID] = u
 
-	var createdSpaceID string
+	personalName := "Personal"
+	if in.SpaceMode == "personal" {
+		personalName = cmp.Or(in.SpaceName, personalName)
+	}
+	a.spaces[u.ID] = &Space{
+		ID:      u.ID,
+		Kind:    SpacePersonal,
+		Name:    personalName,
+		Members: map[string]Perm{u.ID: Write},
+	}
+	var sharedID string
 	switch in.SpaceMode {
-	case "personal":
-		createdSpaceID = u.ID
-		a.spaces[u.ID] = &Space{
-			ID:      u.ID,
-			Kind:    SpacePersonal,
-			Name:    cmp.Or(in.SpaceName, "Personal"),
-			Members: map[string]Perm{u.ID: Write},
-		}
 	case "existing":
 		targetSpace.Members[u.ID] = joinPerm
 	case "new_shared":
-		createdSpaceID = uuid.New().String()
-		a.spaces[createdSpaceID] = &Space{
-			ID:      createdSpaceID,
+		sharedID = uuid.New().String()
+		a.spaces[sharedID] = &Space{
+			ID:      sharedID,
 			Kind:    SpaceShared,
 			Name:    in.SpaceName,
 			Members: map[string]Perm{u.ID: Write},
@@ -184,9 +186,11 @@ func (a *Auth) HandleAdminUserCreate(w http.ResponseWriter, r *http.Request, _ A
 
 	rollbackCreate := func() {
 		delete(a.users, u.ID)
-		if createdSpaceID != "" {
-			delete(a.spaces, createdSpaceID)
-		} else if targetSpace != nil {
+		delete(a.spaces, u.ID)
+		if sharedID != "" {
+			delete(a.spaces, sharedID)
+		}
+		if targetSpace != nil {
 			delete(targetSpace.Members, u.ID)
 		}
 	}

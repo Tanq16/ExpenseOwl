@@ -98,6 +98,11 @@ const (
 	SpaceShared   = "shared"
 )
 
+const (
+	TokenScopeAll  = "all"
+	TokenScopeRead = "read"
+)
+
 type Space struct {
 	ID      string          `json:"id"`
 	Kind    string          `json:"kind"`

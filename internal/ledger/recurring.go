@@ -18,18 +18,18 @@ func validateRecurringRule(r *RecurringRule, cfg Config) error {
 	}
 	start, err := parseYMD(r.StartDate)
 	if err != nil {
-		return fmt.Errorf("%w: invalid startDate", ErrInvalid)
+		return fieldErr("startDate", "invalid startDate")
 	}
 	if y := start.Year(); y < MinYear || y > MaxYear {
-		return fmt.Errorf("%w: startDate year must be between %d and %d", ErrInvalid, MinYear, MaxYear)
+		return fieldErr("startDate", "startDate year must be between %d and %d", MinYear, MaxYear)
 	}
 	if r.EndDate != "" {
 		endT, err := parseYMD(r.EndDate)
 		if err != nil {
-			return fmt.Errorf("%w: invalid endDate", ErrInvalid)
+			return fieldErr("endDate", "invalid endDate")
 		}
 		if endT.Before(start) {
-			return fmt.Errorf("%w: endDate must be on or after startDate", ErrInvalid)
+			return fieldErr("endDate", "endDate must be on or after startDate")
 		}
 	}
 	switch r.Interval {
@@ -37,7 +37,7 @@ func validateRecurringRule(r *RecurringRule, cfg Config) error {
 		r.IntervalDays = 0
 	case IntervalCustomDays:
 		if r.IntervalDays < 1 {
-			return fmt.Errorf("%w: intervalDays must be at least 1", ErrInvalid)
+			return fieldErr("intervalDays", "intervalDays must be at least 1")
 		}
 	default:
 		return fmt.Errorf("%w: invalid interval %q", ErrInvalid, r.Interval)
@@ -297,29 +297,8 @@ func (s *spaceStore) deleteRecurringRule(id string, deleteHistory bool) error {
 		return ErrNotFound
 	}
 	if deleteHistory {
-		years, err := s.listYearsLocked()
-		if err != nil {
+		if _, err := s.deleteWhereLocked(func(tx Transaction) bool { return tx.RecurringID == id }); err != nil {
 			return err
-		}
-		for _, y := range years {
-			txs, err := s.loadYearLocked(y)
-			if err != nil {
-				return err
-			}
-			kept := slices.DeleteFunc(slices.Clone(txs), func(tx Transaction) bool { return tx.RecurringID == id })
-			if len(kept) == len(txs) {
-				continue
-			}
-			if err := s.saveYearLocked(y, kept); err != nil {
-				return err
-			}
-			var removed []Attachment
-			for _, tx := range txs {
-				if tx.RecurringID == id {
-					removed = append(removed, tx.Attachments...)
-				}
-			}
-			s.removeAttachmentFilesLocked(removed)
 		}
 	}
 	nextCfg := cloneConfig(s.cfg)
@@ -675,7 +654,14 @@ func (s *spaceStore) rewriteRuleHistoryLocked(existing RecurringRule, next *Recu
 	reschedule := existing.StartDate != next.StartDate || existing.Interval != next.Interval || existing.IntervalDays != next.IntervalDays || existing.EndDate != next.EndDate
 	var start, limit time.Time
 	var steps []int
+	var pinned []Transaction
 	if reschedule {
+		keepBefore := min(existing.StartDate, next.StartDate)
+		cut := slices.IndexFunc(linked, func(tx Transaction) bool { return localYMD(tx.Date, existing.TimezoneOffsetMin) >= keepBefore })
+		if cut < 0 {
+			cut = len(linked)
+		}
+		pinned, linked = linked[:cut], linked[cut:]
 		start, err = parseYMD(next.StartDate)
 		if err != nil {
 			return fmt.Errorf("%w: invalid startDate", ErrInvalid)
@@ -688,6 +674,10 @@ func (s *spaceStore) rewriteRuleHistoryLocked(existing RecurringRule, next *Recu
 		next.LastGeneratedDate = ""
 	}
 
+	for _, tx := range pinned {
+		copyEntryFields(&tx, next.entry())
+		final[tx.Date.Year()] = append(final[tx.Date.Year()], tx)
+	}
 	var removed []Attachment
 	for i, tx := range linked {
 		if reschedule {

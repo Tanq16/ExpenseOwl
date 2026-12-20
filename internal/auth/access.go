@@ -30,9 +30,12 @@ type Level struct {
 var (
 	Public  = Level{name: "public"}
 	Account = Level{name: "account"}
-	Authed  = Level{name: "authed"}
 	Admin   = Level{name: "admin"}
 )
+
+func Authed(perm Perm) Level {
+	return Level{name: "authed", perm: perm}
+}
 
 func Need(perm Perm, resolver SpaceResolver) Level {
 	return Level{name: "need", perm: perm, space: resolver}
@@ -66,6 +69,9 @@ func (a *Auth) Check(r *http.Request, lvl Level) (Access, int) {
 	acc, ok := a.principal(r)
 	if !ok {
 		return Access{}, http.StatusUnauthorized
+	}
+	if lvl.perm == Write && acc.Token != nil && acc.Token.Scope == TokenScopeRead {
+		return acc, http.StatusForbidden
 	}
 	switch lvl.name {
 	case "account":

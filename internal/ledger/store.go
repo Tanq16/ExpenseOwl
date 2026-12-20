@@ -78,6 +78,11 @@ func (s *Store) space(spaceID string) (*spaceStore, error) {
 	dir := filepath.Join(s.spacesDir, spaceID)
 	txDir := filepath.Join(dir, "transactions")
 	attachmentsDir := filepath.Join(dir, "attachments")
+	if _, err := os.Stat(txDir); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(txDir+".old", txDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
 	for _, d := range []string{dir, txDir, attachmentsDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -219,13 +224,13 @@ func removeFold(items, drop []string) []string {
 func validateEntryFields(name, typ *string, amount *float64, currency, category *string, tags *[]string, notes *string, cfg Config) error {
 	*name = strings.TrimSpace(*name)
 	if *name == "" {
-		return fmt.Errorf("%w: name is required", ErrInvalid)
+		return fieldErr("name", "name is required")
 	}
 	if *typ != TypeExpense && *typ != TypeIncome {
 		return fmt.Errorf("%w: type must be expense or income", ErrInvalid)
 	}
 	if math.IsNaN(*amount) || math.IsInf(*amount, 0) || *amount <= 0 {
-		return fmt.Errorf("%w: amount must be positive", ErrInvalid)
+		return fieldErr("amount", "amount must be positive")
 	}
 	*amount = round2(*amount)
 	if *currency == "" {
@@ -233,7 +238,7 @@ func validateEntryFields(name, typ *string, amount *float64, currency, category 
 	} else {
 		code := strings.ToUpper(strings.TrimSpace(*currency))
 		if !IsValidCurrency(code) {
-			return fmt.Errorf("%w: invalid currency %q", ErrInvalid, *currency)
+			return fieldErr("currency", "invalid currency %q", *currency)
 		}
 		*currency = code
 	}
@@ -254,7 +259,7 @@ func validateTransaction(tx *Transaction, cfg Config) error {
 		tx.Date = tx.Date.UTC()
 	}
 	if y := tx.Date.Year(); y < MinYear || y > MaxYear {
-		return fmt.Errorf("%w: date year must be between %d and %d", ErrInvalid, MinYear, MaxYear)
+		return fieldErr("date", "date year must be between %d and %d", MinYear, MaxYear)
 	}
 	if tx.Attachments == nil {
 		tx.Attachments = []Attachment{}
@@ -633,6 +638,10 @@ func (s *spaceStore) bulkDeleteTransactions(ids []string) (int, error) {
 	for _, id := range ids {
 		idSet[id] = true
 	}
+	return s.deleteWhereLocked(func(tx Transaction) bool { return idSet[tx.ID] })
+}
+
+func (s *spaceStore) deleteWhereLocked(match func(Transaction) bool) (int, error) {
 	years, err := s.listYearsLocked()
 	if err != nil {
 		return 0, err
@@ -643,22 +652,22 @@ func (s *spaceStore) bulkDeleteTransactions(ids []string) (int, error) {
 		if err != nil {
 			return deleted, err
 		}
-		var kept []Transaction
-		var removedAttachments []Attachment
-		for _, tx := range txs {
-			if idSet[tx.ID] {
-				deleted++
-				removedAttachments = append(removedAttachments, tx.Attachments...)
-				continue
+		var removed []Attachment
+		kept := slices.DeleteFunc(slices.Clone(txs), func(tx Transaction) bool {
+			if !match(tx) {
+				return false
 			}
-			kept = append(kept, tx)
+			removed = append(removed, tx.Attachments...)
+			return true
+		})
+		if len(kept) == len(txs) {
+			continue
 		}
-		if len(kept) != len(txs) {
-			if err := s.saveYearLocked(y, kept); err != nil {
-				return deleted, err
-			}
-			s.removeAttachmentFilesLocked(removedAttachments)
+		if err := s.saveYearLocked(y, kept); err != nil {
+			return deleted, err
 		}
+		deleted += len(txs) - len(kept)
+		s.removeAttachmentFilesLocked(removed)
 	}
 	return deleted, nil
 }

@@ -34,8 +34,12 @@ spec:
           initialDelaySeconds: 10
           periodSeconds: 30
         volumeMounts:
+        - mountPath: "/config"
+          name: expenseowl-vol
+          subPath: config
         - mountPath: "/data"
           name: expenseowl-vol
+          subPath: data
       volumes:
       - name: expenseowl-vol
         persistentVolumeClaim:

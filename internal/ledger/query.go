@@ -104,7 +104,7 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 			continue
 		}
 		if q.StartDate != "" || q.EndDate != "" {
-			d := localYMD(tx.Date, q.TZOffsetMin)
+			d := formatYMD(tx.Date.In(q.Loc))
 			if q.StartDate != "" && d < q.StartDate {
 				continue
 			}
@@ -248,7 +248,7 @@ func (s *Store) Analyze(spaceID string, q AnalysisQuery) (AnalysisResult, error)
 }
 
 func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
-	period, category, todayYMD, tzOffsetMin := q.Period, q.Category, q.Today, q.TZOffsetMin
+	period, category, todayYMD, loc := q.Period, q.Category, q.Today, q.Loc
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
@@ -306,7 +306,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		if tx.Currency != activeCurrency {
 			continue
 		}
-		d := localYMD(tx.Date, tzOffsetMin)
+		d := formatYMD(tx.Date.In(loc))
 		if historyYMD == "" || d < historyYMD {
 			historyYMD = d
 		}
@@ -388,7 +388,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 	var expenses []Transaction
 
 	for _, tx := range filtered {
-		d := localYMD(tx.Date, tzOffsetMin)
+		d := formatYMD(tx.Date.In(loc))
 		mKey := d[:7]
 		bucket, ok := monthBuckets[mKey]
 		if !ok {

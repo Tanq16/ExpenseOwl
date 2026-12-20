@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,9 +142,9 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 	dupKey := func(tx Transaction) string {
 		return localYMD(tx.Date, req.TimezoneOffsetMin) + "|" + tx.Type + "|" + strconv.FormatFloat(tx.Amount, 'f', 2, 64) + "|" + tx.Currency + "|" + strings.ToLower(strings.TrimSpace(tx.Name))
 	}
-	seen := make(map[string]bool, len(existing))
+	seen := make(map[string]int, len(existing))
 	for _, tx := range existing {
-		seen[dupKey(tx)] = true
+		seen[dupKey(tx)]++
 	}
 
 	byYear := map[int][]Transaction{}
@@ -169,7 +170,8 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 		}
 		fileCategories = append(fileCategories, tx.Category)
 		k := dupKey(tx)
-		if req.SkipDuplicates && seen[k] {
+		if req.SkipDuplicates && seen[k] > 0 {
+			seen[k]--
 			res.Skipped++
 			continue
 		}
@@ -183,7 +185,6 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 		}
 		byYear[y] = append(txs, tx)
 		dirtyYears[y] = true
-		seen[k] = true
 		res.Imported++
 	}
 
@@ -207,24 +208,58 @@ func (s *spaceStore) importTransactions(userID string, req ImportRequest) (Impor
 	return res, nil
 }
 
+type backupArchive struct {
+	cfg      *Config
+	txFiles  map[int][]Transaction
+	attFiles map[string][]byte
+}
+
+func BackupAuthors(r io.ReaderAt, size int64) ([]string, error) {
+	b, err := readBackupZIP(r, size)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, txs := range b.txFiles {
+		for _, tx := range txs {
+			seen[tx.UserID] = true
+		}
+	}
+	if b.cfg != nil {
+		for _, rule := range b.cfg.RecurringRules {
+			seen[rule.UserID] = true
+		}
+	}
+	delete(seen, "")
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
 func (s *Store) RestoreBackupZIP(spaceID string, author func(userID string) string, r io.ReaderAt, size int64) (ImportResult, error) {
+	b, err := readBackupZIP(r, size)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	for _, txs := range b.txFiles {
+		for i := range txs {
+			txs[i].UserID = author(txs[i].UserID)
+		}
+	}
+	if b.cfg != nil {
+		for i := range b.cfg.RecurringRules {
+			b.cfg.RecurringRules[i].UserID = author(b.cfg.RecurringRules[i].UserID)
+		}
+	}
 	sp, err := s.space(spaceID)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	return sp.restoreBackupZIP(author, r, size)
+	return sp.restoreBackup(b)
 }
 
-func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.ReaderAt, size int64) (ImportResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.deleted {
-		return ImportResult{}, ErrNotFound
-	}
-
+func readBackupZIP(r io.ReaderAt, size int64) (backupArchive, error) {
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return ImportResult{}, fmt.Errorf("%w: invalid zip archive", ErrInvalid)
+		return backupArchive{}, fmt.Errorf("%w: invalid zip archive", ErrInvalid)
 	}
 
 	var cfgData []byte
@@ -239,27 +274,27 @@ func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.Re
 		}
 		entryCount++
 		if entryCount > MaxBackupEntries {
-			return ImportResult{}, fmt.Errorf("%w: backup archive contains too many entries", ErrInvalid)
+			return backupArchive{}, fmt.Errorf("%w: backup archive contains too many entries", ErrInvalid)
 		}
 		name := filepath.ToSlash(filepath.Clean(f.Name))
 		if strings.HasPrefix(name, "../") || strings.HasPrefix(name, "/") {
-			return ImportResult{}, fmt.Errorf("%w: unsafe archive path %q", ErrInvalid, f.Name)
+			return backupArchive{}, fmt.Errorf("%w: unsafe archive path %q", ErrInvalid, f.Name)
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return ImportResult{}, err
+			return backupArchive{}, err
 		}
 		data, readErr := io.ReadAll(io.LimitReader(rc, MaxAttachmentPDFBytes+1))
 		rc.Close()
 		if readErr != nil {
-			return ImportResult{}, readErr
+			return backupArchive{}, readErr
 		}
 		if len(data) > MaxAttachmentPDFBytes {
-			return ImportResult{}, fmt.Errorf("%w: archive entry %q exceeds 10 MB limit", ErrInvalid, name)
+			return backupArchive{}, fmt.Errorf("%w: archive entry %q exceeds 10 MB limit", ErrInvalid, name)
 		}
 		totalBytes += int64(len(data))
 		if totalBytes > MaxBackupBytes {
-			return ImportResult{}, fmt.Errorf("%w: backup archive exceeds decompressed size limit", ErrInvalid)
+			return backupArchive{}, fmt.Errorf("%w: backup archive exceeds decompressed size limit", ErrInvalid)
 		}
 		if name == "config.json" {
 			cfgData = data
@@ -267,23 +302,22 @@ func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.Re
 			yearStr, _ := strings.CutSuffix(rest, ".json")
 			y, err := strconv.Atoi(yearStr)
 			if err != nil || y < MinYear || y > MaxYear {
-				return ImportResult{}, fmt.Errorf("%w: invalid transaction shard name %s", ErrInvalid, rest)
+				return backupArchive{}, fmt.Errorf("%w: invalid transaction shard name %s", ErrInvalid, rest)
 			}
 			var txs []Transaction
 			if err := json.Unmarshal(data, &txs); err != nil {
-				return ImportResult{}, fmt.Errorf("%w: invalid transaction file %s", ErrInvalid, rest)
+				return backupArchive{}, fmt.Errorf("%w: invalid transaction file %s", ErrInvalid, rest)
 			}
 			for i := range txs {
-				txs[i].UserID = author(txs[i].UserID)
 				for j := range txs[i].Attachments {
 					att := &txs[i].Attachments[j]
 					if _, err := uuid.Parse(att.ID); err != nil {
-						return ImportResult{}, fmt.Errorf("%w: invalid attachment id in %s", ErrInvalid, rest)
+						return backupArchive{}, fmt.Errorf("%w: invalid attachment id in %s", ErrInvalid, rest)
 					}
 					ext := canonicalAttachmentExt(att.Ext)
 					mime, ok := CanonicalAttachmentMime(ext)
 					if !ok {
-						return ImportResult{}, fmt.Errorf("%w: invalid attachment extension %q in %s", ErrInvalid, att.Ext, rest)
+						return backupArchive{}, fmt.Errorf("%w: invalid attachment extension %q in %s", ErrInvalid, att.Ext, rest)
 					}
 					att.Ext = ext
 					att.MimeType = mime
@@ -295,35 +329,41 @@ func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.Re
 			ext := strings.ToLower(filepath.Ext(rest))
 			idPart := strings.TrimSuffix(rest, filepath.Ext(rest))
 			if _, err := uuid.Parse(idPart); err != nil {
-				return ImportResult{}, fmt.Errorf("%w: invalid attachment filename %q", ErrInvalid, rest)
+				return backupArchive{}, fmt.Errorf("%w: invalid attachment filename %q", ErrInvalid, rest)
 			}
 			if _, ok := CanonicalAttachmentMime(ext); !ok {
-				return ImportResult{}, fmt.Errorf("%w: unsupported attachment file %q", ErrInvalid, rest)
+				return backupArchive{}, fmt.Errorf("%w: unsupported attachment file %q", ErrInvalid, rest)
 			}
 			if len(data) == 0 || !contentMatchesAttachmentExt(data[:min(len(data), 512)], ext) {
-				return ImportResult{}, fmt.Errorf("%w: attachment content mismatch for %q", ErrInvalid, rest)
+				return backupArchive{}, fmt.Errorf("%w: attachment content mismatch for %q", ErrInvalid, rest)
 			}
 			attFiles[rest] = data
 		}
 	}
 
 	if cfgData == nil && len(txFiles) == 0 {
-		return ImportResult{}, fmt.Errorf("%w: backup archive contains no config or transactions", ErrInvalid)
+		return backupArchive{}, fmt.Errorf("%w: backup archive contains no config or transactions", ErrInvalid)
 	}
 
-	var nextCfg Config
-	hasCfg := false
+	b := backupArchive{txFiles: txFiles, attFiles: attFiles}
 	if cfgData != nil {
 		cfg := DefaultConfig()
 		if err := json.Unmarshal(cfgData, &cfg); err != nil {
-			return ImportResult{}, fmt.Errorf("%w: invalid config.json", ErrInvalid)
+			return backupArchive{}, fmt.Errorf("%w: invalid config.json", ErrInvalid)
 		}
-		nextCfg = normalizeConfig(cfg)
-		for i := range nextCfg.RecurringRules {
-			nextCfg.RecurringRules[i].UserID = author(nextCfg.RecurringRules[i].UserID)
-		}
-		hasCfg = true
+		cfg = normalizeConfig(cfg)
+		b.cfg = &cfg
 	}
+	return b, nil
+}
+
+func (s *spaceStore) restoreBackup(b backupArchive) (ImportResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return ImportResult{}, ErrNotFound
+	}
+	txFiles, attFiles := b.txFiles, b.attFiles
 
 	if len(attFiles) > 0 {
 		root, err := os.OpenRoot(s.attachmentsDir)
@@ -358,11 +398,11 @@ func (s *spaceStore) restoreBackupZIP(author func(userID string) string, r io.Re
 		s.removeUnreferencedAttachmentsLocked(txFiles)
 	}
 
-	if hasCfg {
-		if err := s.saveConfigValueLocked(nextCfg); err != nil {
+	if b.cfg != nil {
+		if err := s.saveConfigValueLocked(*b.cfg); err != nil {
 			return ImportResult{}, err
 		}
-		s.cfg = nextCfg
+		s.cfg = *b.cfg
 	}
 
 	return ImportResult{Imported: totalImported}, nil

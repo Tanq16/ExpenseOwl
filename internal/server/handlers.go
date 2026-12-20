@@ -111,6 +111,23 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request, a au
 	respond.JSON(w, r, http.StatusOK, updated)
 }
 
+func (s *Server) handleRenameCategory(w http.ResponseWriter, r *http.Request, a auth.Access) {
+	var payload struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if err := readJSON(w, r, maxJSONBytes, &payload); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	count, err := s.store.RenameCategory(a.Space, payload.From, payload.To)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, map[string]int{"updated": count})
+}
+
 func (s *Server) handleCurrencies(w http.ResponseWriter, r *http.Request, _ auth.Access) {
 	respond.JSON(w, r, http.StatusOK, ledger.Currencies())
 }

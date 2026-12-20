@@ -108,6 +108,7 @@ func (s *Server) Setup() error {
 
 	s.route("GET /api/spaces/{space}/config", spaceRead, s.handleGetConfig)
 	s.route("PATCH /api/spaces/{space}/config", spaceWrite, s.handleUpdateConfig)
+	s.route("POST /api/spaces/{space}/categories/rename", spaceWrite, s.handleRenameCategory)
 	s.route("GET /api/spaces/{space}/cycle", spaceRead, s.handleCycle)
 
 	s.route("GET /api/spaces/{space}/tags", spaceRead, s.handleListTags)

@@ -333,6 +333,76 @@ func (s *spaceStore) updateConfig(patch ConfigPatch) (Config, error) {
 	return cloneConfig(s.cfg), nil
 }
 
+func (s *Store) RenameCategory(spaceID, from, to string) (int, error) {
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return 0, err
+	}
+	return sp.renameCategory(from, to)
+}
+
+func (s *spaceStore) renameCategory(from, to string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return 0, ErrNotFound
+	}
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return 0, fieldErr("name", "name is required")
+	}
+	next := cloneConfig(s.cfg)
+	i := slices.IndexFunc(next.Categories, func(c string) bool { return strings.EqualFold(c, strings.TrimSpace(from)) })
+	if i < 0 {
+		return 0, fmt.Errorf("%w: unknown category %q", ErrInvalid, from)
+	}
+	from = next.Categories[i]
+	if from == DefaultCategory {
+		return 0, fmt.Errorf("%w: %s cannot be renamed", ErrInvalid, DefaultCategory)
+	}
+	if j := slices.IndexFunc(next.Categories, func(c string) bool { return c != from && strings.EqualFold(c, to) }); j >= 0 {
+		to = next.Categories[j]
+		next.Categories = slices.Delete(next.Categories, i, i+1)
+	} else {
+		next.Categories[i] = to
+	}
+	for k := range next.RecurringRules {
+		if strings.EqualFold(next.RecurringRules[k].Category, from) {
+			next.RecurringRules[k].Category = to
+		}
+	}
+
+	years, err := s.listYearsLocked()
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, y := range years {
+		txs, err := s.loadYearLocked(y)
+		if err != nil {
+			return updated, err
+		}
+		changed := false
+		for t := range txs {
+			if strings.EqualFold(txs[t].Category, from) && txs[t].Category != to {
+				txs[t].Category = to
+				changed = true
+				updated++
+			}
+		}
+		if changed {
+			if err := s.saveYearLocked(y, txs); err != nil {
+				return updated, err
+			}
+		}
+	}
+	if err := s.saveConfigValueLocked(next); err != nil {
+		return updated, err
+	}
+	s.cfg = next
+	return updated, nil
+}
+
 func (s *spaceStore) yearPath(year int) string {
 	return filepath.Join(s.txDir, fmt.Sprintf("%04d.json", year))
 }

@@ -197,6 +197,50 @@ async function createCategory(name) {
     return catOption(saved);
 }
 
+function openCategoryRename(from) {
+    const fold = (c) => c.toLowerCase();
+    const mergeTarget = (name) => state.config.categories.find((c) => fold(c) === fold(name) && fold(c) !== fold(from));
+    const m = ui.modal.open({
+        title: 'Rename category',
+        icon: 'pencil',
+        size: 'sm',
+        body: `<form id="cat-ren-form" novalidate class="flex flex-col gap-4 pt-1">${ui.field('Name', ui.input({ name: 'cat-ren', value: from, attrs: 'autofocus' }))}<div data-cat-merge hidden></div></form>`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Rename', { variant: 'primary', type: 'submit', attrs: 'form="cat-ren-form"' })}`,
+    });
+    const input = m.el.querySelector('[data-name="cat-ren"]');
+    const note = m.el.querySelector('[data-cat-merge]');
+    const goLabel = m.el.querySelector('[type="submit"]').lastElementChild;
+    m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
+    m.el.addEventListener('input', () => {
+        if (input.getAttribute('aria-invalid') === 'true') ui.invalid(input);
+        const target = mergeTarget(input.value.trim());
+        goLabel.textContent = target ? 'Merge' : 'Rename';
+        note.hidden = !target;
+        note.innerHTML = target ? ui.banner({ tone: 'peach', icon: 'triangle-alert', body: `<span class="text-text">${ui.esc(target)}</span> already exists. Every transaction and recurring rule in <span class="text-text">${ui.esc(from)}</span> moves to it, and <span class="text-text">${ui.esc(from)}</span> is removed.` }) : '';
+        ui.icons(note);
+    });
+    m.el.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const to = input.value.trim();
+        if (!to) {
+            ui.invalid(input, 'Enter a name');
+            return input.focus();
+        }
+        if (to === from) return m.close();
+        const target = mergeTarget(to);
+        await submitModal(m, { name: 'cat-ren' }, async () => {
+            const res = await api.post(spaceUrl('/categories/rename'), { from, to });
+            state.config = await api.get(spaceUrl('/config'));
+            const saved = target || to;
+            for (const view of [state.txView, state.overview]) if (view.category && fold(view.category) === fold(from)) view.category = saved;
+            m.close();
+            const moved = res.updated ? `, ${res.updated} transaction${res.updated === 1 ? '' : 's'} updated` : '';
+            ui.toast(`${target ? `Merged ${from} into` : `Renamed ${from} to`} ${saved}${moved}`, { kind: 'success' });
+            app.refresh();
+        });
+    });
+}
+
 const categorySelect = (name, value, extra = {}) => ui.select({ name, value, searchable: true, create: createCategory, options: categoryOptions(value), ...extra });
 
 async function loadSpaceTags() {
@@ -1941,7 +1985,7 @@ const pages = {
                     ${authUI.settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
                     ${authUI.settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}`)}
                 ${panel('Categories', `
-                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, { tone: catTone(c), remove: c === 'Uncategorized' ? '' : 'cat-del' })).join('')}</div>
+                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, c === 'Uncategorized' ? { tone: catTone(c) } : { tone: catTone(c), remove: 'cat-del', action: 'cat-rename', tip: 'Rename' })).join('')}</div>
                     <form data-add-cat class="flex gap-2">
                         <div class="flex-1">${ui.input({ name: 'new-cat', placeholder: 'Add category' })}</div>
                         ${ui.button('Add', { icon: 'plus', type: 'submit' })}
@@ -2024,6 +2068,7 @@ const pages = {
                 app.refresh();
             });
 
+            ui.on('cat-rename', (b) => openCategoryRename(b.dataset.value));
             ui.on('cat-del', async (b) => {
                 await saveSettings({ removeCategories: [b.dataset.value] });
                 app.refresh();

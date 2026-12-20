@@ -116,8 +116,12 @@ const ui = {
 
     chip(text, { tone = 'neutral', icon, mono = false, tip = '', remove, action, attrs = '', avatar } = {}) {
         const lead = avatar ? ui.avatar(text, avatar, 'size-6 text-xs') : icon ? `<i data-icon="${icon}" class="size-3 shrink-0"></i>` : '';
-        const inner = `${lead}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100" ${attrs}><i data-icon="x" class="size-3"></i></button>` : ''}`;
+        const label = action && remove
+            ? `<button type="button" data-action="${action}" data-value="${ui.esc(text)}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="truncate rounded-full transition-opacity hover:opacity-85 ${ui.cls.focus}">${ui.esc(text)}</button>`
+            : `<span class="truncate">${ui.esc(text)}</span>`;
+        const inner = `${lead}${label}${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100" ${attrs}><i data-icon="x" class="size-3"></i></button>` : ''}`;
         const cls = `inline-flex max-w-full items-center gap-1.5 rounded-full select-none ${remove ? 'pr-1' : 'pr-2.5'} ${avatar ? 'pl-1' : 'pl-2.5'} py-1 text-xs font-medium ${ui.tone.chip(tone)} ${mono ? 'font-mono' : ''}`;
+        if (action && remove) return `<span class="${cls}">${inner}</span>`;
         if (action) {
             return `<button type="button" data-action="${action}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls} transition-opacity hover:opacity-85 ${ui.cls.focus}" ${attrs}>${inner}</button>`;
         }

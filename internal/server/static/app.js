@@ -1141,7 +1141,7 @@ function openImportModal() {
             ${ui.dropZone({ name: 'imp-file', title: 'Drop a CSV export', hint: 'Supports ExpenseOwl v4, Actual Budget, Firefly III, YNAB, Mint, or custom CSV', accept: '.csv' })}
             <div data-imp-config class="hidden flex-col gap-4"></div>
         </div>`,
-        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', disabled: true, attrs: 'data-imp-go' })}`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', type: 'submit', disabled: true, attrs: 'data-imp-go' })}`,
     });
 
     const cfgHost = m.el.querySelector('[data-imp-config]');
@@ -1227,18 +1227,14 @@ function openImportModal() {
         if (e.target.closest('[data-imp-go]') && !goBtn.disabled) {
             const transactions = validRows();
             if (!transactions.length) return;
-            goBtn.disabled = true;
-            try {
+            await submitModal(m, {}, async () => {
                 const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates, replaceCategories, timezoneOffsetMin: tzOffset() });
                 state.config = await api.get(spaceUrl('/config'));
                 m.close();
                 ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { kind: 'success', timeout: 5000 });
                 if (res.errors?.length) ui.toast(`Rejected ${res.errors.length} row${res.errors.length === 1 ? '' : 's'}. ${res.errors[0]}`, { kind: 'warning', timeout: 8000 });
                 app.refresh();
-            } catch (err) {
-                goBtn.disabled = false;
-                ui.toast(err.message, { kind: 'error' });
-            }
+            });
         }
     });
 }
@@ -1351,7 +1347,7 @@ const pages = {
                             <p class="mt-0.5 truncate text-xs text-overlay1">${ui.esc(it.category)} · ${it.cycles} of ${it.window} cycles</p>
                         </div>
                         <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.monthly, data.currency))}<span class="text-xs font-normal text-overlay1">/mo</span></span>
-                    </li>`).join('')}</ul>` : ui.empty({ icon: 'repeat', title: 'No regular spending yet', hint: 'Expenses that show up in most of the last 6 cycles appear here.', fill: false });
+                    </li>`).join('')}</ul>` : ui.empty({ icon: 'repeat', title: 'No regular spending yet', hint: 'Expenses that show up in most of the last 6 complete cycles appear here.', fill: false });
 
                 const tabs = { categories: categoriesHtml, unusual: unusualHtml, regular: regularHtml };
                 const hasChart = isCycle ? expCats.length : data.series.length;
@@ -1749,17 +1745,13 @@ const pages = {
                     e.preventDefault();
                     const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v.length));
                     if (!Object.keys(set).length) return;
-                    apply.disabled = true;
-                    try {
+                    await submitModal(m, {}, async () => {
                         const res = await api.post(spaceUrl('/transactions/bulk/update'), { ids, patch: set });
                         m.close();
                         tv.selected.clear();
                         ui.toast(`Updated ${res.updated} transaction${res.updated === 1 ? '' : 's'}`, { kind: 'success' });
                         fetchAndDraw();
-                    } catch (err) {
-                        apply.disabled = false;
-                        ui.toast(err.message, { kind: 'error' });
-                    }
+                    });
                 });
             };
 

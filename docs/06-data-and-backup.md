@@ -44,6 +44,13 @@ Releases before `-data` kept the ledgers in `-config` under `spaces/`. Without a
 3. Docker: the old folder mounted at `/data` already holds `spaces/` and stays mounted at `/data`. Create a new folder for `/config` and move `users.json`, `sessions.json`, `tokens.json`, and `spaces.json` into it.
 4. Start ExpenseOwl with both directories.
 
+On Kubernetes, the old StatefulSet mounts the whole claim at `/data`. Move the files while that pod runs and nobody is using the app, then apply the new StatefulSet right away. Run both from the repository root:
+
+```bash
+kubectl exec -n expenseowl expenseowl-0 -- sh -c 'cd /data && mkdir -p config data && for f in users.json sessions.json tokens.json spaces.json; do [ ! -f "$f" ] || mv "$f" config/; done && mv spaces data/'
+kubectl apply -f docs/99-kubernetes/Expenseowl-StatefulSet.yml
+```
+
 ## Backing up one ledger
 
 Any member can back up the ledger they are in from **Settings**, under the **Ledger** tab:

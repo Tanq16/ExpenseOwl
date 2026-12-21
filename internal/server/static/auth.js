@@ -366,7 +366,7 @@ const authUI = {
                 return authUI.card('Create the admin account', `
                     <form id="setup-form" novalidate class="flex flex-col gap-4">
                         ${ui.field('Setup token', ui.input({ name: 'setup-token', mono: true, placeholder: 'From the server log', attrs: 'autofocus' }))}
-                        ${ui.field('Username', ui.input({ name: 'setup-user', autocomplete: 'username', placeholder: 'owner' }), { hint: 'The admin manages users and settings and has no data of its own.' })}
+                        ${ui.field('Username', ui.input({ name: 'setup-user', mono: true, autocomplete: 'username', placeholder: 'owner' }), { hint: 'The admin manages users and settings and has no data of its own.' })}
                         ${ui.field('Password', ui.input({ name: 'setup-pw', type: 'password', autocomplete: 'new-password' }), { hint: 'At least 12 characters' })}
                         ${ui.field('Confirm password', ui.input({ name: 'setup-pw2', type: 'password', autocomplete: 'new-password' }))}
                         <div class="pt-1">${ui.button('Create admin', { variant: 'primary', type: 'submit', attrs: 'data-setup-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
@@ -409,7 +409,7 @@ const authUI = {
                 return authUI.card('', `
                     <div data-locked-banner class="hidden"></div>
                     <form id="login-form" novalidate class="flex flex-col gap-4">
-                        ${ui.field('Username', ui.input({ name: 'login-user', autocomplete: 'username', attrs: 'autofocus' }))}
+                        ${ui.field('Username', ui.input({ name: 'login-user', mono: true, autocomplete: 'username', attrs: 'autofocus' }))}
                         ${ui.field('Password', ui.input({ name: 'login-pw', type: 'password', autocomplete: 'current-password' }))}
                         <div class="pt-1">${ui.button('Sign in', { variant: 'primary', type: 'submit', attrs: 'data-login-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
                     </form>`);
@@ -601,7 +601,7 @@ const authUI = {
                         icon: 'user-plus',
                         size: 'sm',
                         body: `<form id="adm-new-user" novalidate class="flex flex-col gap-4 pt-1">
-                            ${ui.field('Username', ui.input({ name: 'nu-name', placeholder: 'alex', attrs: 'autofocus' }), { hint: 'Lowercase letters, numbers, ., _, or -' })}
+                            ${ui.field('Username', ui.input({ name: 'nu-name', mono: true, placeholder: 'alex', attrs: 'autofocus' }), { hint: 'Lowercase letters, numbers, ., _, or -' })}
                             ${ui.field('Account', ui.choices({ name: 'nu-mode', value: 'personal', options: [
                                 { value: 'personal', label: 'Personal account', icon: 'user-round', hint: 'Only a private ledger for this user' },
                                 { value: 'existing', label: 'Join shared account', icon: 'users', hint: sharedSpaces.length ? 'A private ledger, plus an existing household ledger' : 'No shared accounts exist yet', disabled: !sharedSpaces.length },
@@ -886,10 +886,12 @@ const authUI = {
                         m.el.addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) m.close(); });
                         m.el.querySelector('#sp-mem-form').addEventListener('submit', async (ev) => {
                             ev.preventDefault();
-                            await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen, perm });
-                            m.close();
-                            ui.toast('Member added', { kind: 'success' });
-                            draw();
+                            await submitModal(m, {}, async () => {
+                                await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen, perm });
+                                m.close();
+                                ui.toast('Member added', { kind: 'success' });
+                                draw();
+                            });
                         });
                         return;
                     }

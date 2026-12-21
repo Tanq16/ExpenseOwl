@@ -993,7 +993,34 @@ const ui = {
         },
 
         clear() {
-            [...ui.toasts.items].forEach((t) => t.close());
+            ui.toasts.dismiss(ui.toasts.items);
+        },
+
+        dismiss(entries) {
+            const T = ui.toasts;
+            const leaving = entries.filter((t) => T.items.includes(t));
+            if (!leaving.length) return;
+            const heights = T.open ? leaving.map((t) => t.li.offsetHeight) : [];
+            const focused = leaving.some((t) => t.li.contains(document.activeElement));
+            T.items = T.items.filter((t) => !leaving.includes(t));
+            if (focused) T.items[0]?.li.querySelector('button').focus();
+            leaving.forEach((t, i) => {
+                clearTimeout(t.timer);
+                t.li.style.pointerEvents = 'none';
+                if (T.open) Object.assign(t.li.style, { height: `${heights[i]}px`, overflow: 'hidden' });
+            });
+            if (T.open) T.list.getBoundingClientRect();
+            leaving.forEach((t) => {
+                Object.assign(t.li.style, T.open
+                    ? { height: '0px', opacity: '0', [t.li.nextElementSibling ? 'marginBottom' : 'marginTop']: '-8px' }
+                    : { opacity: '0', transform: 'translateY(12px)' });
+            });
+            setTimeout(() => {
+                leaving.forEach((t) => t.li.remove());
+                if (!T.items.length) T.host.hidden = true;
+            }, 200);
+            if (!T.items.length) T.setOpen(false);
+            T.layout();
         },
 
         layout() {
@@ -1065,25 +1092,7 @@ const ui = {
                 entry.wait();
             },
             close() {
-                const i = T.items.indexOf(entry);
-                if (i < 0) return;
-                T.items.splice(i, 1);
-                clearTimeout(entry.timer);
-                if (li.contains(document.activeElement)) T.items[0]?.li.querySelector('button').focus();
-                li.style.pointerEvents = 'none';
-                if (T.open) {
-                    Object.assign(li.style, { height: `${li.offsetHeight}px`, overflow: 'hidden' });
-                    li.getBoundingClientRect();
-                    Object.assign(li.style, { height: '0px', opacity: '0', [li.nextElementSibling ? 'marginBottom' : 'marginTop']: '-8px' });
-                } else {
-                    Object.assign(li.style, { opacity: '0', transform: 'translateY(12px)' });
-                }
-                setTimeout(() => {
-                    li.remove();
-                    if (!T.items.length) T.host.hidden = true;
-                }, 200);
-                if (!T.items.length) T.setOpen(false);
-                T.layout();
+                T.dismiss([entry]);
             },
         };
         li.querySelector('[data-toast-action]')?.addEventListener('click', () => {

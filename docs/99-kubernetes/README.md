@@ -4,6 +4,8 @@ These manifests are community supported and not tested against every cluster set
 
 ## Apply
 
+An existing install moves its files before applying the new StatefulSet, as in [Upgrading from one data directory](../06-data-and-backup.md#upgrading-from-one-data-directory).
+
 Run the commands from the repository root, in this order:
 
 ```bash

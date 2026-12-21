@@ -436,7 +436,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 
 	var insights AnalysisInsights
 	if endDate != "" {
-		insights.Regular = regularItems(scoped, category, cy, endDate, historyYMD)
+		insights.Regular = regularItems(scoped, category, cy, endDate, todayYMD, historyYMD)
 	}
 	insights.Unusual = unusualItems(scoped, filtered, cy)
 
@@ -522,8 +522,11 @@ func cycleContains(c CycleInfo, ymd string) int {
 	return 0
 }
 
-func regularItems(scoped []dated, category string, cy cycles, endYMD, historyYMD string) []RegularItem {
-	last := cy.at(endYMD)
+func regularItems(scoped []dated, category string, cy cycles, endYMD, todayYMD, historyYMD string) []RegularItem {
+	last := cy.at(min(endYMD, todayYMD))
+	if last.EndDate >= todayYMD {
+		last = cy.shift(last, -1)
+	}
 	window := cy.span(cy.shift(last, 1-regularWindow), last)
 	live := 0
 	for _, c := range window {
@@ -541,7 +544,7 @@ func regularItems(scoped []dated, category string, cy cycles, endYMD, historyYMD
 	items := map[string]*agg{}
 	for _, it := range scoped {
 		tx := it.tx
-		if tx.Type == TypeIncome || it.d > endYMD {
+		if tx.Type == TypeIncome {
 			continue
 		}
 		if category != "" && !strings.EqualFold(tx.Category, category) {

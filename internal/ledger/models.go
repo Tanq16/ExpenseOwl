@@ -183,19 +183,24 @@ type CategoryBreakdown struct {
 	Percent  float64 `json:"percent"`
 }
 
-type ConsistentItem struct {
-	Name       string  `json:"name"`
-	Category   string  `json:"category"`
-	Total      float64 `json:"total"`
-	AvgMonthly float64 `json:"avgMonthly"`
-	Months     int     `json:"months"`
-	Count      int     `json:"count"`
-	Recurring  bool    `json:"recurring"`
+type RegularItem struct {
+	Name      string  `json:"name"`
+	Category  string  `json:"category"`
+	Monthly   float64 `json:"monthly"`
+	Cycles    int     `json:"cycles"`
+	Window    int     `json:"window"`
+	Recurring bool    `json:"recurring"`
+}
+
+type UnusualItem struct {
+	Transaction Transaction `json:"transaction"`
+	Typical     float64     `json:"typical"`
+	Ratio       float64     `json:"ratio"`
 }
 
 type AnalysisInsights struct {
-	LargestExpenses []Transaction    `json:"largestExpenses"`
-	ConsistentItems []ConsistentItem `json:"consistentItems"`
+	Regular []RegularItem `json:"regular"`
+	Unusual []UnusualItem `json:"unusual"`
 }
 
 type Carry struct {
@@ -218,7 +223,6 @@ type AnalysisResult struct {
 	Series              []SeriesPoint       `json:"series"`
 	Categories          []CategoryBreakdown `json:"categories"`
 	Insights            AnalysisInsights    `json:"insights"`
-	Recent              []Transaction       `json:"recent"`
 }
 
 type BulkPatch struct {

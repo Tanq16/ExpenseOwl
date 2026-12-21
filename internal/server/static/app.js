@@ -1329,41 +1329,31 @@ const pages = {
                         ${ui.meter(c.percent, catTone(c.category))}
                     </button></li>`).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expenses yet', hint: 'Expense categories appear here once recorded.', fill: false });
 
-                const recentHtml = data.recent.length ? `<ul class="flex flex-col gap-1">${data.recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
-                        ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
+                const { unusual, regular } = data.insights;
+                const unusualHtml = unusual.length ? `<ul class="flex flex-col gap-1">${unusual.map(({ transaction: tx, typical, ratio }) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
                         <span class="min-w-0 flex-1">
                             <span class="flex items-center gap-1.5">
                                 ${userAvatar(tx.userId, 'size-6 text-xs')}
                                 <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
-                                ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
                                 ${tx.attachments?.length ? '<i data-icon="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
                             </span>
                             <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
                         </span>
-                        <span class="shrink-0 text-right">${renderAmount(tx)}</span>
-                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'receipt-text', title: 'No transactions in this period', hint: canWrite() ? 'Add an expense or income to start tracking.' : '', action: emptyAdd('Add transaction', 'tx-add'), fill: false });
+                        <span class="flex shrink-0 flex-col items-end gap-0.5">
+                            <span>${renderAmount(tx)}</span>
+                            <span class="text-xs text-overlay1 tabular-nums">${ratio.toFixed(1)}× typical ${ui.esc(fmtMoney(typical, tx.currency))}</span>
+                        </span>
+                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'circle-check', title: 'Nothing unusual', hint: 'Expenses far above the usual amount for their category appear here.', fill: false });
 
-                const insightsHtml = `<div class="flex flex-col gap-5">
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
-                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                    </section>
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
-                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0">
-                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
-                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
-                            </div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                    </section>
-                </div>`;
+                const regularHtml = regular.length ? `<ul class="flex flex-col gap-1">${regular.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 hover:bg-surface0/50">
+                        <div class="min-w-0">
+                            <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                            <p class="mt-0.5 truncate text-xs text-overlay1">${ui.esc(it.category)} · ${it.cycles} of ${it.window} cycles</p>
+                        </div>
+                        <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.monthly, data.currency))}<span class="text-xs font-normal text-overlay1">/mo</span></span>
+                    </li>`).join('')}</ul>` : ui.empty({ icon: 'repeat', title: 'No regular spending yet', hint: 'Expenses that show up in most of the last 6 cycles appear here.', fill: false });
 
-                const tabs = { categories: categoriesHtml, recent: recentHtml, insights: insightsHtml };
+                const tabs = { categories: categoriesHtml, unusual: unusualHtml, regular: regularHtml };
                 const hasChart = isCycle ? expCats.length : data.series.length;
                 const chartHtml = hasChart
                     ? `<div class="relative ${isCycle ? 'h-56' : 'h-72'} w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-ov-chart data-cursor="crosshair" class="cursor-crosshair"></canvas></div>`
@@ -1386,7 +1376,7 @@ const pages = {
                             ${chartHtml}
                         </section>
                         <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
-                            <header>${ui.segmented({ name: 'ov-tab', value: ov.tab, options: [{ value: 'categories', label: 'Categories' }, { value: 'recent', label: 'Recent' }, { value: 'insights', label: 'Insights' }] })}</header>
+                            <header>${ui.segmented({ name: 'ov-tab', value: ov.tab, options: [{ value: 'categories', label: 'Categories' }, { value: 'unusual', label: 'Unusual' }, { value: 'regular', label: 'Regular' }] })}</header>
                             <div data-ov-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                                 ${Object.entries(tabs).map(([key, html]) => `<div data-ov-tab="${key}" class="${ov.tab === key ? '' : 'hidden'}">${html}</div>`).join('')}
                             </div>
@@ -1397,8 +1387,8 @@ const pages = {
                 body.onclick = (e) => {
                     const txBtn = e.target.closest('[data-ov-tx]');
                     if (txBtn) {
-                        const tx = data.recent.find((t) => t.id === txBtn.dataset.ovTx);
-                        if (tx) openTransactionDetail(tx);
+                        const hit = unusual.find((u) => u.transaction.id === txBtn.dataset.ovTx);
+                        if (hit) openTransactionDetail(hit.transaction);
                         return;
                     }
                     const catBtn = e.target.closest('[data-ov-cat]');

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -266,15 +267,16 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		activeCurrency = s.cfg.DefaultCurrency
 	}
 
-	today, err := parseYMD(todayYMD)
-	if err != nil {
-		now := time.Now().UTC()
-		today = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		todayYMD = formatYMD(today)
+	if _, err := parseYMD(todayYMD); err != nil {
+		todayYMD = formatYMD(time.Now().UTC())
 	}
 
+	cy := cycles{startDay: s.cfg.CycleStartDay, label: s.cfg.CycleLabel}
+	current := cy.at(todayYMD)
+	var first CycleInfo
 	var startDate, endDate string
 	endDate = todayYMD
+	back := 0
 	switch period {
 	case "cycle":
 		start, err1 := parseYMD(q.StartDate)
@@ -283,23 +285,32 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 			return AnalysisResult{}, ErrInvalid
 		}
 		startDate, endDate = formatYMD(start), formatYMD(end)
-	case "6_months":
-		startDate = formatYMD(time.Date(today.Year(), today.Month()-5, 1, 0, 0, 0, 0, time.UTC))
+		first, back = cy.at(startDate), 1
 	case "ytd":
-		startDate = formatYMD(time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC))
+		first, back = CycleForMonth(current.Year, 1, cy.startDay, cy.label), 12
 	case "1_year":
-		startDate = formatYMD(time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, time.UTC))
+		first, back = cy.shift(current, -11), 12
 	case "all_time":
-		startDate = ""
 		endDate = ""
 	default:
 		period = "6_months"
-		startDate = formatYMD(time.Date(today.Year(), today.Month()-5, 1, 0, 0, 0, 0, time.UTC))
+		first, back = cy.shift(current, -5), 6
+	}
+	if period != "cycle" && back > 0 {
+		startDate = first.StartDate
 	}
 
-	prevStart, prevEnd := previousSpan(period, startDate, s.cfg.CycleStartDay, s.cfg.CycleLabel)
+	var prevFirst CycleInfo
+	var prevStart, prevEnd string
+	if back > 0 {
+		prevFirst = cy.shift(first, -back)
+		prevStart = prevFirst.StartDate
+		if st, err := parseYMD(startDate); err == nil {
+			prevEnd = formatYMD(st.AddDate(0, 0, -1))
+		}
+	}
 
-	var filtered []Transaction
+	var filtered, scoped []dated
 	var earliestYMD, latestYMD, historyYMD, firstYMD string
 	var opening, prevNet float64
 	for _, tx := range all {
@@ -310,6 +321,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		if historyYMD == "" || d < historyYMD {
 			historyYMD = d
 		}
+		scoped = append(scoped, dated{tx: tx, d: d})
 		if category != "" && !strings.EqualFold(tx.Category, category) {
 			continue
 		}
@@ -330,7 +342,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		if endDate != "" && d > endDate {
 			continue
 		}
-		filtered = append(filtered, tx)
+		filtered = append(filtered, dated{tx: tx, d: d})
 		if earliestYMD == "" || d < earliestYMD {
 			earliestYMD = d
 		}
@@ -345,7 +357,7 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		if st, err := parseYMD(startDate); err == nil {
 			carry.AsOf = formatYMD(st.AddDate(0, 0, -1))
 		}
-		if prevStart != "" && historyYMD != "" && historyYMD[:7] <= prevStart[:7] {
+		if prevStart != "" && historyYMD != "" && historyYMD <= prevFirst.EndDate {
 			carry.PrevNet = new(round2(prevNet))
 		}
 	} else {
@@ -353,19 +365,13 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		endDate = latestYMD
 	}
 
-	monthBuckets := map[string]*SeriesPoint{}
+	var spans []CycleInfo
 	if startDate != "" && endDate != "" {
-		sT, err1 := parseYMD(startDate)
-		eT, err2 := parseYMD(endDate)
-		if err1 == nil && err2 == nil {
-			cur := time.Date(sT.Year(), sT.Month(), 1, 0, 0, 0, 0, time.UTC)
-			endM := time.Date(eT.Year(), eT.Month(), 1, 0, 0, 0, 0, time.UTC)
-			for !cur.After(endM) {
-				key := cur.Format("2006-01")
-				monthBuckets[key] = &SeriesPoint{Month: key, Label: cur.Format("Jan 2006")}
-				cur = cur.AddDate(0, 1, 0)
-			}
-		}
+		spans = cy.span(cy.at(startDate), cy.at(endDate))
+	}
+	series := make([]SeriesPoint, len(spans))
+	for i, c := range spans {
+		series[i] = SeriesPoint{Month: fmt.Sprintf("%04d-%02d", c.Year, c.Month), Label: c.Label}
 	}
 
 	type catKey struct {
@@ -374,28 +380,12 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 	}
 	catTotals := map[catKey]*CategoryBreakdown{}
 
-	type itemAgg struct {
-		name      string
-		category  string
-		total     float64
-		months    map[string]bool
-		count     int
-		recurring bool
-	}
-	itemMap := map[string]*itemAgg{}
-
 	var totalIncome, totalExpense float64
-	var expenses []Transaction
-
-	for _, tx := range filtered {
-		d := formatYMD(tx.Date.In(loc))
-		mKey := d[:7]
-		bucket, ok := monthBuckets[mKey]
-		if !ok {
-			if mt, err := time.Parse("2006-01", mKey); err == nil {
-				bucket = &SeriesPoint{Month: mKey, Label: mt.Format("Jan 2006")}
-				monthBuckets[mKey] = bucket
-			}
+	for _, it := range filtered {
+		tx := it.tx
+		var bucket *SeriesPoint
+		if i, ok := slices.BinarySearchFunc(spans, it.d, cycleContains); ok {
+			bucket = &series[i]
 		}
 		if tx.Type == TypeIncome {
 			totalIncome += tx.Amount
@@ -406,19 +396,6 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 			totalExpense += tx.Amount
 			if bucket != nil {
 				bucket.Expense += tx.Amount
-			}
-			expenses = append(expenses, tx)
-			ikey := strings.ToLower(strings.TrimSpace(tx.Name)) + "|" + strings.ToLower(tx.Category)
-			agg, ok := itemMap[ikey]
-			if !ok {
-				agg = &itemAgg{name: tx.Name, category: tx.Category, months: map[string]bool{}}
-				itemMap[ikey] = agg
-			}
-			agg.total += tx.Amount
-			agg.count++
-			agg.months[mKey] = true
-			if tx.RecurringID != "" {
-				agg.recurring = true
 			}
 		}
 		ck := catKey{cat: tx.Category, typ: tx.Type}
@@ -431,14 +408,12 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		cb.Count++
 	}
 
-	series := make([]SeriesPoint, 0, len(monthBuckets))
-	for _, pt := range monthBuckets {
+	for i := range series {
+		pt := &series[i]
 		pt.Income = round2(pt.Income)
 		pt.Expense = round2(pt.Expense)
 		pt.Net = round2(pt.Income - pt.Expense)
-		series = append(series, *pt)
 	}
-	slices.SortFunc(series, func(a, b SeriesPoint) int { return cmp.Compare(a.Month, b.Month) })
 
 	categories := make([]CategoryBreakdown, 0, len(catTotals))
 	for _, cb := range catTotals {
@@ -459,44 +434,11 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		return cmp.Compare(a.Category, b.Category)
 	})
 
-	recent := slices.Clone(filtered)
-	slices.SortFunc(recent, func(a, b Transaction) int { return b.Date.Compare(a.Date) })
-	recent = recent[:min(len(recent), 10)]
-
-	slices.SortFunc(expenses, func(a, b Transaction) int {
-		if c := cmp.Compare(b.Amount, a.Amount); c != 0 {
-			return c
-		}
-		return b.Date.Compare(a.Date)
-	})
-	largest := expenses
-	if len(largest) > 5 {
-		largest = largest[:5]
+	var insights AnalysisInsights
+	if endDate != "" {
+		insights.Regular = regularItems(scoped, category, cy, endDate, historyYMD)
 	}
-
-	consistent := make([]ConsistentItem, 0)
-	for _, agg := range itemMap {
-		if len(agg.months) >= 2 || (agg.recurring && agg.count >= 1) {
-			consistent = append(consistent, ConsistentItem{
-				Name:       agg.name,
-				Category:   agg.category,
-				Total:      round2(agg.total),
-				AvgMonthly: round2(agg.total / float64(max(1, len(agg.months)))),
-				Months:     len(agg.months),
-				Count:      agg.count,
-				Recurring:  agg.recurring,
-			})
-		}
-	}
-	slices.SortFunc(consistent, func(a, b ConsistentItem) int {
-		if c := cmp.Compare(b.Total, a.Total); c != 0 {
-			return c
-		}
-		return cmp.Compare(b.Months, a.Months)
-	})
-	if len(consistent) > 6 {
-		consistent = consistent[:6]
-	}
+	insights.Unusual = unusualItems(scoped, filtered, cy)
 
 	monthCount := max(1, len(series))
 	if period == "cycle" {
@@ -527,30 +469,173 @@ func (s *spaceStore) analyze(q AnalysisQuery) (AnalysisResult, error) {
 		Carry:      carry,
 		Series:     series,
 		Categories: categories,
-		Insights: AnalysisInsights{
-			LargestExpenses: largest,
-			ConsistentItems: consistent,
-		},
-		Recent: recent,
+		Insights:   insights,
 	}, nil
 }
 
-func previousSpan(period, startYMD string, cycleStartDay int, cycleLabel string) (string, string) {
-	start, err := parseYMD(startYMD)
-	if err != nil {
-		return "", ""
+const (
+	regularWindow     = 6
+	regularMinCycles  = 4
+	unusualLookback   = 6
+	unusualMinHistory = 5
+	unusualMultiple   = 2.5
+	unusualSpread     = 3.0
+	madToSigma        = 1.4826
+	insightLimit      = 10
+)
+
+type dated struct {
+	tx Transaction
+	d  string
+}
+
+type cycles struct {
+	startDay int
+	label    string
+}
+
+func (c cycles) at(ymd string) CycleInfo {
+	return CurrentCycle(ymd, c.startDay, c.label)
+}
+
+func (c cycles) shift(ci CycleInfo, n int) CycleInfo {
+	t := time.Date(ci.Year, time.Month(ci.Month)+time.Month(n), 1, 0, 0, 0, 0, time.UTC)
+	return CycleForMonth(t.Year(), int(t.Month()), c.startDay, c.label)
+}
+
+func (c cycles) span(from, to CycleInfo) []CycleInfo {
+	out := []CycleInfo{from}
+	for cur := from; cur.StartDate < to.StartDate; {
+		cur = c.shift(cur, 1)
+		out = append(out, cur)
 	}
-	end := formatYMD(start.AddDate(0, 0, -1))
-	switch period {
-	case "cycle":
-		c := CurrentCycle(end, cycleStartDay, cycleLabel)
-		return c.StartDate, c.EndDate
-	case "6_months":
-		return formatYMD(start.AddDate(0, -6, 0)), end
-	case "ytd", "1_year":
-		return formatYMD(start.AddDate(-1, 0, 0)), end
+	return out
+}
+
+func cycleContains(c CycleInfo, ymd string) int {
+	switch {
+	case c.EndDate < ymd:
+		return -1
+	case c.StartDate > ymd:
+		return 1
 	}
-	return "", ""
+	return 0
+}
+
+func regularItems(scoped []dated, category string, cy cycles, endYMD, historyYMD string) []RegularItem {
+	last := cy.at(endYMD)
+	window := cy.span(cy.shift(last, 1-regularWindow), last)
+	live := 0
+	for _, c := range window {
+		if c.EndDate >= historyYMD {
+			live++
+		}
+	}
+	need := max(2, (live*regularMinCycles+regularWindow-1)/regularWindow)
+
+	type agg struct {
+		item  RegularItem
+		total float64
+		seen  map[int]bool
+	}
+	items := map[string]*agg{}
+	for _, it := range scoped {
+		tx := it.tx
+		if tx.Type == TypeIncome || it.d > endYMD {
+			continue
+		}
+		if category != "" && !strings.EqualFold(tx.Category, category) {
+			continue
+		}
+		i, ok := slices.BinarySearchFunc(window, it.d, cycleContains)
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(tx.Name)) + "|" + strings.ToLower(tx.Category)
+		a := items[key]
+		if a == nil {
+			a = &agg{item: RegularItem{Name: tx.Name, Category: tx.Category}, seen: map[int]bool{}}
+			items[key] = a
+		}
+		a.total += tx.Amount
+		a.seen[i] = true
+		a.item.Recurring = a.item.Recurring || tx.RecurringID != ""
+	}
+
+	out := make([]RegularItem, 0)
+	for _, a := range items {
+		if len(a.seen) < need {
+			continue
+		}
+		a.item.Cycles = len(a.seen)
+		a.item.Window = live
+		a.item.Monthly = round2(a.total / float64(live))
+		out = append(out, a.item)
+	}
+	slices.SortFunc(out, func(a, b RegularItem) int {
+		if c := cmp.Compare(b.Monthly, a.Monthly); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return out[:min(len(out), insightLimit)]
+}
+
+func unusualItems(scoped, candidates []dated, cy cycles) []UnusualItem {
+	history := map[string][]dated{}
+	for _, it := range scoped {
+		if it.tx.Type != TypeIncome && it.tx.RecurringID == "" {
+			k := strings.ToLower(it.tx.Category)
+			history[k] = append(history[k], it)
+		}
+	}
+	byDate := func(it dated, d string) int { return cmp.Compare(it.d, d) }
+	for _, h := range history {
+		slices.SortFunc(h, func(a, b dated) int { return cmp.Compare(a.d, b.d) })
+	}
+
+	out := make([]UnusualItem, 0)
+	for _, it := range candidates {
+		tx := it.tx
+		if tx.Type == TypeIncome || tx.RecurringID != "" {
+			continue
+		}
+		h := history[strings.ToLower(tx.Category)]
+		lo, _ := slices.BinarySearchFunc(h, cy.shift(cy.at(it.d), -unusualLookback).StartDate, byDate)
+		hi, _ := slices.BinarySearchFunc(h, it.d, byDate)
+		if hi-lo < unusualMinHistory {
+			continue
+		}
+		amounts := make([]float64, hi-lo)
+		for i, p := range h[lo:hi] {
+			amounts[i] = p.tx.Amount
+		}
+		typical := median(amounts)
+		for i, a := range amounts {
+			amounts[i] = math.Abs(a - typical)
+		}
+		spread := median(amounts) * madToSigma
+		if typical <= 0 || tx.Amount < unusualMultiple*typical || tx.Amount <= typical+unusualSpread*spread {
+			continue
+		}
+		out = append(out, UnusualItem{Transaction: tx, Typical: round2(typical), Ratio: round2(tx.Amount / typical)})
+	}
+	slices.SortFunc(out, func(a, b UnusualItem) int {
+		if c := cmp.Compare(b.Ratio, a.Ratio); c != 0 {
+			return c
+		}
+		return b.Transaction.Date.Compare(a.Transaction.Date)
+	})
+	return out[:min(len(out), insightLimit)]
+}
+
+func median(v []float64) float64 {
+	slices.Sort(v)
+	n := len(v)
+	if n%2 == 1 {
+		return v[n/2]
+	}
+	return (v[n/2-1] + v[n/2]) / 2
 }
 
 func round2(v float64) float64 {

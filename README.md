@@ -8,21 +8,20 @@
 
 ---
 
-ExpenseOwl is a self-hosted expense and cashflow tracker shipped as a single Go binary with an embedded web interface and plain JSON file storage.
-
-It exists to track spending, income, and recurring bills quickly on a homelab or laptop with zero external requests. It is not a double-entry accounting suite or an envelope budgeting app.
+ExpenseOwl is a self-hosted expense and income tracker for one person or a household. Entries are added by hand or imported from CSV, with no bank sync and no external requests. It is not double-entry accounting or envelope budgeting.
 
 ## Features
 
-- **Authentication and shared accounts**: Always-on argon2id login with a dedicated admin account, personal and shared household ledgers with edit or view-only members, per-user transaction icons and filtering, opt-in TOTP two-factor authentication, and bearer agent tokens with an optional read-only scope.
-- **Overview and analysis**: One dashboard over the current billing cycle, `6M`, `YTD`, `1Y`, or `All`, with income, expense, and net totals, a category doughnut for a cycle or an Income vs. Expense chart for longer periods, and Categories, Unusual, and Regular tabs. Unusual flags expenses far above their category's typical amount, and Regular lists spending that shows up in most of the last 6 complete cycles with its monthly cost. The billing cycle start day (`1-31`) is configurable, with start-month or end-month labeling, and every period and chart bar follows billing cycles.
-- **Transactions table**: Filtering by category, tag, user (in shared ledgers), currency, and type, multi-word fuzzy search across name, category, tags, and notes plus amount matching, ranked by matched words, independent date and amount sorting, bulk edits of type, category, and tags, bulk delete, and sticky "Add more" batch entry.
-- **Categories and tags**: One category list shared by income and expenses, starting from `Uncategorized`, with new categories created straight from the category picker and tag autocomplete from tags already in use. Renaming a category in Settings updates every transaction and recurring rule, and renaming it onto an existing one merges the two.
-- **Native multi-currency**: Static ISO 4217 currency catalog formatted via `Intl.NumberFormat`, native currency per transaction, and exclusive single-currency filtering across tables and charts.
-- **Receipts and attachments**: Attach images and PDFs (up to 10 MB) to any transaction, with automatic browser-side `<canvas>` compression for images over 400 KB and a full-screen image viewer.
-- **Recurring rules**: Indefinite or end-dated rules (`daily`, `custom_days`, `weekly`, `monthly`, `quarterly`, `yearly`) with lazy materialization up to today, next due dates, per-month expense and income totals, pause/resume preserving history, and 3-scope edits (`Only this`, `This and all future`, `All`).
-- **Guided import and full backup**: CSV import with column mapping, duplicate skipping, and presets for ExpenseOwl v4, Actual Budget, Firefly III, YNAB, and Mint. Imported categories join the category list or optionally replace it. Exports cover CSV and full ZIP backup/restore.
-- **Self-contained UI and PWA**: Catppuccin Mocha dark theme with opt-in Light mode, self-hosted fonts and icons, and installable PWA support.
+- **Tracking**: Record expenses and income with a category, tags, notes, and image or PDF receipts.
+- **Overview**: See income, expenses, net, and the carried-forward balance for a billing cycle, `6M`, `YTD`, `1Y`, or all time.
+- **Insights**: Spot unusually large expenses, and list spending that shows up in most cycles with its monthly cost.
+- **Transactions**: Search by text or amount, filter, sort, and edit or delete in bulk.
+- **Recurring**: Rent, salary, and subscriptions add themselves when they fall due.
+- **Shared ledgers**: A household shares a ledger, and each member can edit or only view.
+- **Currencies**: Each entry keeps its own currency, and totals are never converted or mixed.
+- **Import and export**: Import CSV from ExpenseOwl v4, Actual Budget, Firefly III, YNAB, Mint, or your own columns, and export CSV or a full ZIP backup.
+- **Accounts**: An admin creates each user, with optional 2FA and API tokens for scripts.
+- **Interface**: Dark and light themes, installable as an app.
 
 <img src="assets/how-it-works.png" alt="How ExpenseOwl organizes sources, shared and personal accounts, recurring rules, and per-currency totals" width="100%" />
 
@@ -86,7 +85,7 @@ docker run -d --name expenseowl \
 
 On Linux, add `--user "$(id -u):$(id -g)"` so files in the mounted folder stay yours.
 
-Run `docker logs expenseowl` to read the first-run setup token, then open `http://localhost:8080`. The same setup as a compose file:
+Sign-in works only over HTTPS or `localhost`. Opening `http://<lan-ip>:8080` from another device returns you to the sign-in page, so put a [reverse proxy](docs/05-exposing.md) in front. The same setup as a compose file:
 
 ```yaml
 services:
@@ -102,12 +101,14 @@ services:
       - ./data:/data # change as needed
 ```
 
-### Binary Releases
+### Binary
 
-Prebuilt static binaries are published on the [Releases](https://github.com/tanq16/expenseowl/releases) page for Linux and macOS (`amd64` and `arm64`).
+[Releases](https://github.com/tanq16/expenseowl/releases) carry binaries for Linux and macOS (`amd64` and `arm64`). Replace `linux-amd64` to match the machine.
 
 ```bash
-./expenseowl -config ./config -data ./data -listen 127.0.0.1:8080
+curl -LO https://github.com/tanq16/expenseowl/releases/latest/download/expenseowl-linux-amd64
+chmod +x expenseowl-linux-amd64
+./expenseowl-linux-amd64
 ```
 
 ### Kubernetes
@@ -123,6 +124,12 @@ make build
 ./expenseowl
 ```
 
+### First run
+
+1. Read the one-time setup token from the log, with `docker logs expenseowl` or from the binary's terminal.
+2. Open `http://localhost:8080`, enter the token, and create the admin.
+3. Create a user on the admin's **Users** page, then sign in as that user to start tracking.
+
 ## Usage
 
 ### Flags
@@ -135,16 +142,15 @@ make build
 | `-trusted-proxies` | `127.0.0.0/8,::1/128` | Comma-separated CIDRs of reverse proxies allowed to supply `X-Forwarded-For` |
 | `-debug` | `false` | Enable debug logging |
 
-On first run, ExpenseOwl logs a one-time setup token to stderr. Open the web UI, enter that token to create the dedicated admin account, then create users and personal or shared accounts from the admin view. The [docs/](docs/) folder covers the first run, the admin, ledgers, sign-in, reverse proxies, backups, and moving from v4.
+Each ledger's default currency, billing cycle, and categories are set in **Settings**.
 
-Ledger settings (default currency, billing cycle start day and label, and categories) are configured in the Settings view and persisted inside the `-data` directory. The light/dark theme is saved per browser.
+Guides: [First run](docs/01-first-run.md) &bull; [Admin](docs/02-admin.md) &bull; [Ledgers](docs/03-ledgers.md) &bull; [Users and sign-in](docs/04-users-and-sign-in.md) &bull; [Reverse proxy](docs/05-exposing.md) &bull; [Data and backup](docs/06-data-and-backup.md) &bull; [Migrating from v4](docs/07-migrating-from-v4.md)
 
 ## Notes
 
-- **Upgrading from v4**: v5 does not read v4 data. [docs/07-migrating-from-v4.md](docs/07-migrating-from-v4.md) covers the CSV export and import.
-- **Upgrading from one data directory**: Releases before `-data` kept ledgers under `-config`. Move the `spaces/` folder into the new `-data` directory, and in Docker move the four auth JSON files into the folder mounted at `/config`. [docs/06-data-and-backup.md](docs/06-data-and-backup.md) has the steps.
-- **Storage layout**: Auth state lives in `-config` (`users.json`, `sessions.json`, `tokens.json`, `spaces.json` at mode `0600`). Each ledger lives in `-data` under `spaces/<id>/`, holding `config.json`, year-sharded `transactions/<YYYY>.json`, and `attachments/<uuid>.<ext>`. Every write is atomic via temp-file rename.
-- **Authentication**: Session cookies carry `Secure` and `HttpOnly`, so sign-in works over HTTPS or `localhost`. If the admin forgets their password, remove the admin entry from `users.json` and restart to print a fresh setup token while keeping users and ledger data intact.
-- **Timestamps**: Transactions are stored in UTC RFC3339 and rendered in the browser's local timezone. Entries added for today use the current local time; past, future, and recurring entries use local noon to avoid date drift across timezones.
-- **No external requests**: All fonts, icons, scripts, and the ISO 4217 currency catalog are embedded in the binary. Multi-currency totals stay exact by filtering charts and tables to one currency at a time.
-- **PWA**: Installable on desktop and mobile browsers over HTTPS (or `localhost`). The service worker is a no-op so deployments never serve stale cached assets.
+- **Upgrading from v4**: v5 does not read v4 data, so move it with a [CSV export and import](docs/07-migrating-from-v4.md).
+- **Upgrading from one data directory**: Ledgers still under `-config` show up empty until [`spaces/` moves to `-data`](docs/06-data-and-backup.md#upgrading-from-one-data-directory).
+- **Backups**: Stop ExpenseOwl, then copy the `-config` and `-data` directories.
+- **Forgotten admin password**: [Remove the admin from `users.json`](docs/01-first-run.md#locked-out-of-the-admin) and restart to get a new setup token.
+- **Offline**: The installed app does not work without the server.
+- **License**: [MIT](LICENSE).

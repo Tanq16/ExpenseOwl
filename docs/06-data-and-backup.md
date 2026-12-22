@@ -1,6 +1,6 @@
 # Data and backup
 
-ExpenseOwl keeps everything as plain JSON files and attachment files in two directories. The `-config` directory holds users, sessions, tokens, and ledger memberships. The `-data` directory holds the ledgers themselves. Copying both while ExpenseOwl is stopped is a complete backup of every user and every ledger.
+ExpenseOwl keeps accounts in the `-config` directory and ledgers in the `-data` directory, as JSON files and attachments.
 
 ## Where the data lives
 
@@ -25,15 +25,11 @@ ExpenseOwl keeps everything as plain JSON files and attachment files in two dire
       <uuid>.<ext>      receipts and PDFs
 ```
 
-- **Ledger IDs:** A ledger's directory is named after its ID. A personal ledger's ID is its owner's user ID. The admin's **Accounts** page shows the first 8 characters of each.
-- **Permissions:** The directories are mode `0700` and the files `0600`.
-- **Writes:** Every file is written to a temporary file and renamed into place, so a crash mid-write leaves the previous version intact.
+The admin's **Accounts** page shows the first 8 characters of each ledger ID.
 
 ## Backing up everything
 
-Stop ExpenseOwl, copy the `-config` and `-data` directories, and start it again. Restoring is the reverse: stop, replace both directories, start.
-
-A copy taken while ExpenseOwl runs can catch a ledger mid-change, such as a transaction moved between year files.
+Stop ExpenseOwl, copy both directories, and start it again. A copy taken while it runs can catch a ledger mid-change.
 
 ## Upgrading from one data directory
 
@@ -66,14 +62,6 @@ A restore replaces rather than merges:
 - **Attachments:** Files the restored transactions do not reference are deleted.
 - **Authors:** Entries keep the author recorded in the backup while that user is a member of this ledger. Entries by anyone else are credited to the member doing the restore. The confirmation warns when the backup names other members as authors.
 
-A ZIP backup also moves a ledger. Restoring ledger A's backup into an empty ledger B copies A's books into B.
+Restoring one ledger's backup into an empty ledger copies it there.
 
-**Limits:** A backup holds at most 2000 files and 100 MB, with each file at most 10 MB. An export over these limits fails with an error rather than producing a ZIP that cannot be restored.
-
-## Timestamps
-
-Transactions are stored in UTC and shown in the browser's local timezone. An entry added for today keeps the current local time. Entries for other days, and those created by recurring rules, are stored at local noon, so a timezone change never moves them to another date.
-
-## Recurring entries
-
-Recurring rules create their entries up to today, never ahead of it. The server catches up on start, every hour, and when a rule is created, edited, or resumed. Future occurrences exist only as the rule's next due date.
+**Limits:** A backup holds at most 2000 files and 100 MB, with each file at most 10 MB. A larger export fails.

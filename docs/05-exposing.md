@@ -1,10 +1,6 @@
 # Exposing ExpenseOwl
 
-ExpenseOwl serves plain HTTP. Its session cookie is marked `Secure`, so browsers only keep it over HTTPS or on `localhost`. Reaching it from another device, even on a LAN, needs a reverse proxy in front that terminates HTTPS.
-
-## What breaks without HTTPS
-
-On `http://192.168.1.20:8080` or any other non-`localhost` HTTP address, the password is accepted but the app never gets past the sign-in page. The browser refused the cookie, so the next request has no session. The server log shows a successful sign-in, which hides the cause.
+ExpenseOwl serves plain HTTP and marks its session cookie `Secure`. Reaching it from another device, even on a LAN, needs a reverse proxy that terminates HTTPS. Without one, the password is accepted but the app returns to the sign-in page.
 
 ## Listen address
 
@@ -13,7 +9,7 @@ On `http://192.168.1.20:8080` or any other non-`localhost` HTTP address, the pas
 
 ## Caddy
 
-Caddy obtains a certificate for a public domain on its own:
+Caddy gets a certificate for a public domain on its own:
 
 ```
 expenseowl.example.com {
@@ -21,9 +17,7 @@ expenseowl.example.com {
 }
 ```
 
-For a LAN-only name or an IP address, Caddy signs the certificate with its own local CA instead. Every device that opens the app has to trust that CA's root certificate first.
-
-Caddy passes the `Host` header through and sets `X-Forwarded-For`, which is all ExpenseOwl needs.
+For a LAN name or IP address, Caddy uses its own local CA, whose root certificate every device has to trust.
 
 ## nginx
 
@@ -45,16 +39,16 @@ server {
 }
 ```
 
-- **`client_max_body_size`:** A backup restore can be up to 100 MB and an attachment up to 10 MB. A lower limit makes nginx reject those uploads before they reach ExpenseOwl.
-- **`Host`:** ExpenseOwl rejects form posts whose `Origin` does not match `Host` on browsers that do not send `Sec-Fetch-Site`. Passing the original `Host` keeps those browsers working.
+- **`client_max_body_size`:** Backup restores reach 100 MB and attachments 10 MB.
+- **`Host`:** Browsers without `Sec-Fetch-Site` have their form posts rejected unless `Host` matches `Origin`.
 
 ## Paths
 
-Serve ExpenseOwl at the root of its own host name. The app loads `/static/` and `/api/` from the root, so a sub-path such as `example.com/expenseowl/` does not work.
+Serve ExpenseOwl at the root of its own host name. A sub-path such as `example.com/expenseowl/` does not work.
 
 ## Trusted proxies
 
-ExpenseOwl uses `X-Forwarded-For` for one thing: the client address in the admin's **Activity** page and in the server log. It reads the header only when the direct connection comes from an address in `-trusted-proxies`, and then takes the last address in it.
+`-trusted-proxies` only affects the client address shown in **Activity** and the server log. ExpenseOwl takes it from `X-Forwarded-For` when the connection comes from a trusted address.
 
 - **Default:** `127.0.0.0/8,::1/128`, which covers a proxy on the same machine as the binary.
 - **Proxy in another container or host:** Its address is not loopback, so every event shows the proxy's address. Add the proxy's address or network:
@@ -75,8 +69,6 @@ ExpenseOwl uses `X-Forwarded-For` for one thing: the client address in the admin
 
   In a compose file, the same arguments go in `command:`.
 
-A wrong value never blocks access. It only makes the recorded client address less useful.
-
 ## Installing as an app
 
-ExpenseOwl can be installed as an app from the browser once it is served over HTTPS or on `localhost`. The installed app caches nothing, so it always runs the version the server has.
+Browsers can install ExpenseOwl as an app over HTTPS or `localhost`. The app does not work offline.

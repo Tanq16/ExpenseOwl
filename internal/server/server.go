@@ -100,14 +100,15 @@ func (s *Server) Setup() error {
 	s.route("DELETE /api/admin/tokens/{id}", auth.Admin, s.auth.HandleAdminTokenDelete)
 	s.route("GET /api/admin/log", auth.Admin, s.auth.HandleAdminLog)
 
-	s.route("GET /api/currencies", auth.Authed, s.handleCurrencies)
-	s.route("GET /api/spaces", auth.Authed, s.auth.HandleListMySpaces)
+	s.route("GET /api/currencies", auth.Authed(auth.Read), s.handleCurrencies)
+	s.route("GET /api/spaces", auth.Authed(auth.Read), s.auth.HandleListMySpaces)
 
 	spaceRead := auth.Need(auth.Read, auth.PathSpace("space"))
 	spaceWrite := auth.Need(auth.Write, auth.PathSpace("space"))
 
 	s.route("GET /api/spaces/{space}/config", spaceRead, s.handleGetConfig)
 	s.route("PATCH /api/spaces/{space}/config", spaceWrite, s.handleUpdateConfig)
+	s.route("POST /api/spaces/{space}/categories/rename", spaceWrite, s.handleRenameCategory)
 	s.route("GET /api/spaces/{space}/cycle", spaceRead, s.handleCycle)
 
 	s.route("GET /api/spaces/{space}/tags", spaceRead, s.handleListTags)
@@ -137,6 +138,7 @@ func (s *Server) Setup() error {
 	s.route("GET /api/spaces/{space}/export/backup", spaceRead, s.handleExportBackup)
 	s.route("POST /api/spaces/{space}/import/transactions", spaceWrite, s.handleImportTransactions)
 	s.route("POST /api/spaces/{space}/import/backup", spaceWrite, s.handleImportBackup)
+	s.route("POST /api/spaces/{space}/import/backup/check", spaceRead, s.handleCheckBackup)
 
 	s.route("/", auth.Public, s.handleIndex)
 	return nil

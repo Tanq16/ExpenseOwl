@@ -13,12 +13,12 @@ LUCIDE_VERSION   := 1.77.0
 CHARTJS_VERSION  := 4.6.1
 PDFJS_VERSION    := 6.5.438
 
-ICONS := archive archive-restore arrow-down-left arrow-down-up arrow-up-right calendar calendar-x \
+ICONS := archive archive-restore arrow-down-left arrow-down-up arrow-up-right bell-ring calendar calendar-x \
   chart-line chart-pie check chevron-down chevron-left chevron-right chevron-up chevrons-up-down \
   circle-alert circle-check circle-help coins copy ellipsis equal external-link eye eye-off \
   file-spreadsheet file-text file-up file-x folder folder-open image info key-round layers \
   layout-dashboard list-filter loader-circle lock log-out minus move-horizontal move-vertical \
-  paperclip pause pencil piggy-bank play plus receipt-text refresh-cw repeat scale scroll-text \
+  octagon-alert paperclip pause pencil piggy-bank play plus receipt-text refresh-cw repeat scroll-text \
   search settings shield shield-check shield-off tag tags trash-2 triangle-alert upload \
   user-check user-minus user-plus user-round users wallet x zoom-in zoom-out
 

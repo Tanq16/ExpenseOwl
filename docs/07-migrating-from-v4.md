@@ -7,7 +7,7 @@ ExpenseOwl 5 is a rewrite and does not read v4 data. Moving over means exporting
 1. **Back up v4.** Stop the v4 container and copy its data folder, the one mounted at `/app/data`.
 2. **Pin v4.** If the v4 container runs `latest`, pulling again now fetches v5, which cannot open v4 data. Change the image to `tanq16/expenseowl:v4.2`, the last v4 release, and start it. The `main` tag v4 documented is no longer updated.
 3. **Export.** In v4 Settings, use **Export to CSV**.
-4. **Start v5.** Run v5 with a new, empty data folder mounted at `/data`. v5 reads `/data`, not `/app/data`, so the v4 folder is never touched.
+4. **Start v5.** Run v5 with two new, empty folders, one mounted at `/config` for accounts and one at `/data` for ledgers, as in the [Docker install](../README.md#docker). v5 does not read `/app/data`, so the v4 folder is never touched.
 5. **First run.** Claim the setup token, create the admin, and create a user with a ledger, as in [01-first-run.md](01-first-run.md).
 6. **Import.** Signed in as that user, open **Settings**, **Ledger**, **Guided Import**. Drop the CSV, choose the **ExpenseOwl v4** preset, and import.
 7. **Finish the ledger.** Set the default currency and billing cycle start day, then recreate recurring rules on the **Recurring** page.

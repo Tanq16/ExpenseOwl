@@ -31,6 +31,9 @@ const state = {
 
 const currentSpace = () => state.me?.spaces?.find((s) => s.id === state.spaceId) || null;
 const isSharedSpace = () => (currentSpace()?.members?.length || 0) > 1;
+const canWrite = () => currentSpace()?.perm === 'write';
+const headAdd = (label, action) => (canWrite() ? ui.button(label, { icon: 'plus', variant: 'primary', action, collapse: true }) : ui.chip('View only', { icon: 'eye' }));
+const emptyAdd = (label, action) => (canWrite() ? ui.button(label, { icon: 'plus', variant: 'primary', size: 'sm', action }) : '');
 const memberName = (uid) => currentSpace()?.members?.find((m) => m.id === uid)?.username || '';
 const userAvatar = (uid, size = 'size-6 text-[11px]') => {
     if (!isSharedSpace() || !uid) return '';
@@ -69,8 +72,35 @@ const api = {
     del: (url) => api.req(url, { method: 'DELETE' }),
 };
 
+async function submitModal(m, fields, run) {
+    const panel = m.el.querySelector('[data-modal-body]');
+    const go = m.el.querySelector('[type="submit"]');
+    panel.querySelector('[data-form-error]')?.remove();
+    go.disabled = true;
+    ui.cursor.busy(true);
+    try {
+        await run();
+    } catch (err) {
+        const name = fields[err.data?.field];
+        const input = name && m.el.querySelector(`[data-name="${CSS.escape(name)}"]`);
+        if (input) {
+            ui.invalid(input, err.message);
+            input.focus();
+        } else {
+            panel.insertAdjacentHTML('afterbegin', `<div data-form-error class="pb-4">${ui.banner({ tone: 'red', icon: 'circle-alert', body: ui.esc(err.message) })}</div>`);
+            ui.icons(panel.firstElementChild);
+            panel.scrollTop = 0;
+            ui.caret.request();
+        }
+    } finally {
+        go.disabled = false;
+        ui.cursor.busy(false);
+    }
+}
+
 const todayYMD = () => ui.ymd(new Date());
 const tzOffset = () => new Date().getTimezoneOffset();
+const zoneParams = () => ({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tzOffset: String(tzOffset()) });
 
 function fmtMoney(amount, currency) {
     const code = currency || state.config?.defaultCurrency || 'USD';
@@ -155,7 +185,7 @@ async function saveConfig(patch) {
         state.config = await api.patch(spaceUrl('/config'), patch);
         return true;
     } catch (err) {
-        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+        ui.toast(err.message, { kind: 'error' });
         return false;
     }
 }
@@ -163,8 +193,52 @@ async function saveConfig(patch) {
 async function createCategory(name) {
     if (!(await saveConfig({ addCategories: [name] }))) return null;
     const saved = state.config.categories.find((c) => c.toLowerCase() === name.toLowerCase()) || name;
-    ui.toast(`Added category ${saved}`, { tone: 'green', icon: 'circle-check', timeout: 2000 });
+    ui.toast(`Added category ${saved}`, { kind: 'success', timeout: 2000 });
     return catOption(saved);
+}
+
+function openCategoryRename(from) {
+    const fold = (c) => c.toLowerCase();
+    const mergeTarget = (name) => state.config.categories.find((c) => fold(c) === fold(name) && fold(c) !== fold(from));
+    const m = ui.modal.open({
+        title: 'Rename category',
+        icon: 'pencil',
+        size: 'sm',
+        body: `<form id="cat-ren-form" novalidate class="flex flex-col gap-4 pt-1">${ui.field('Name', ui.input({ name: 'cat-ren', value: from, attrs: 'autofocus' }))}<div data-cat-merge hidden></div></form>`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Rename', { variant: 'primary', type: 'submit', attrs: 'form="cat-ren-form"' })}`,
+    });
+    const input = m.el.querySelector('[data-name="cat-ren"]');
+    const note = m.el.querySelector('[data-cat-merge]');
+    const goLabel = m.el.querySelector('[type="submit"]').lastElementChild;
+    m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
+    m.el.addEventListener('input', () => {
+        if (input.getAttribute('aria-invalid') === 'true') ui.invalid(input);
+        const target = mergeTarget(input.value.trim());
+        goLabel.textContent = target ? 'Merge' : 'Rename';
+        note.hidden = !target;
+        note.innerHTML = target ? ui.banner({ tone: 'peach', icon: 'triangle-alert', body: `<span class="text-text">${ui.esc(target)}</span> already exists. Every transaction and recurring rule in <span class="text-text">${ui.esc(from)}</span> moves to it, and <span class="text-text">${ui.esc(from)}</span> is removed.` }) : '';
+        ui.icons(note);
+    });
+    m.el.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const to = input.value.trim();
+        if (!to) {
+            ui.invalid(input, 'Enter a name');
+            return input.focus();
+        }
+        if (to === from) return m.close();
+        const target = mergeTarget(to);
+        await submitModal(m, { name: 'cat-ren' }, async () => {
+            const res = await api.post(spaceUrl('/categories/rename'), { from, to });
+            state.config = await api.get(spaceUrl('/config'));
+            const saved = target || to;
+            for (const view of [state.txView, state.overview]) if (view.category && fold(view.category) === fold(from)) view.category = saved;
+            m.close();
+            const moved = res.updated ? `, ${res.updated} transaction${res.updated === 1 ? '' : 's'} updated` : '';
+            ui.toast(`${target ? `Merged ${from} into` : `Renamed ${from} to`} ${saved}${moved}`, { kind: 'success' });
+            app.refresh();
+        });
+    });
 }
 
 const categorySelect = (name, value, extra = {}) => ui.select({ name, value, searchable: true, create: createCategory, options: categoryOptions(value), ...extra });
@@ -273,10 +347,10 @@ async function confirmDeleteTransaction(tx) {
     try {
         await api.del(spaceUrl(`/transactions/${tx.id}`));
     } catch (err) {
-        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+        ui.toast(err.message, { kind: 'error' });
         return false;
     }
-    ui.toast('Transaction deleted', { tone: 'red', icon: 'trash-2' });
+    ui.toast('Transaction deleted', { icon: 'trash-2' });
     return true;
 }
 
@@ -363,7 +437,7 @@ const viewerBar = (title, tools = '', close = 'viewer-close') => `<div class="po
 
 const divider = '<span class="mx-1 h-5 w-px bg-surface1"></span>';
 
-const imageViewer = (src, title) => `<section class="fixed inset-0 z-50 flex items-center justify-center bg-base">
+const imageViewer = (src, title) => `<section class="dark fixed inset-0 z-50 flex items-center justify-center bg-crust">
     <img src="${ui.esc(src)}" alt="${ui.esc(title)}" class="max-h-full max-w-full object-contain">
     ${viewerBar(title)}
 </section>`;
@@ -377,11 +451,10 @@ const openViewer = (html, onClose) => {
         close() {
             if (!el.isConnected) return;
             el.remove();
-            ui.modal.stack.splice(ui.modal.stack.indexOf(entry), 1);
-            onClose?.();
+            ui.modal.drop(entry, onClose);
         },
     };
-    ui.modal.stack.push(entry);
+    ui.modal.push(entry);
     ui.icons(el);
     return entry;
 };
@@ -484,8 +557,8 @@ const reader = {
             page.value = '1';
         } catch (err) {
             if (seq !== reader.seq) return;
-            loading.hidden = true;
-            ui.toast(`Failed to open "${title}": ${err.message}`, { tone: 'red', icon: 'circle-alert' });
+            loading.innerHTML = ui.empty({ icon: 'file-x', title: `Could not open ${title}`, hint: ui.esc(err.message) });
+            ui.icons(loading);
         }
 
         page.addEventListener('focus', () => page.select(), { signal });
@@ -539,8 +612,17 @@ function openAttachment(id, mime, name) {
     }
 }
 
+const checkMark = (checked) => `<span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-icon="check" class="size-3.5" stroke-width="3"></i>' : ''}</span>`;
+
 function rowCheck(checked, label, attrs) {
-    return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}"><span class="grid size-5 place-items-center rounded-lg ${checked ? 'bg-mauve text-crust' : 'bg-surface1 group-hover/check:bg-surface2'}">${checked ? '<i data-icon="check" class="size-3.5" stroke-width="3"></i>' : ''}</span></button>`;
+    return `<button type="button" role="checkbox" aria-checked="${checked}" aria-label="${ui.esc(label)}" ${attrs} class="group/check -m-1.5 grid size-8 shrink-0 place-items-center rounded-full ${ui.cls.focus}">${checkMark(checked)}</button>`;
+}
+
+function setRowCheck(btn, checked) {
+    if (!btn || btn.getAttribute('aria-checked') === String(checked)) return;
+    btn.setAttribute('aria-checked', String(checked));
+    btn.innerHTML = checkMark(checked);
+    ui.icons(btn);
 }
 
 function cycleBar(cycle) {
@@ -676,7 +758,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 for (const rawFile of value) {
                     const file = await compressImageIfNeeded(rawFile);
                     if (file.size > 10 * 1024 * 1024) {
-                        ui.toast(`${file.name} exceeds 10 MB limit`, { tone: 'red', icon: 'circle-alert' });
+                        ui.toast(`${file.name} exceeds 10 MB limit`, { kind: 'error' });
                         continue;
                     }
                     if (isEdit && savedTx) {
@@ -691,7 +773,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 }
                 refreshAtts();
             } catch (err) {
-                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                ui.toast(err.message, { kind: 'error' });
             } finally {
                 ui.cursor.progress(false);
             }
@@ -716,9 +798,9 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 existingAttachments = existingAttachments.filter((a) => a.id !== attId);
                 dirtyOnClose = true;
                 refreshAtts();
-                ui.toast('Attachment removed', { tone: 'neutral', icon: 'trash-2' });
+                ui.toast('Attachment removed', { icon: 'trash-2' });
             } catch (err) {
-                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                ui.toast(err.message, { kind: 'error' });
             }
             return;
         }
@@ -752,8 +834,14 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
         const notesEl = form.querySelector('[data-name="tx-notes"]');
         const nameVal = nameEl.value.trim();
         const amtVal = parseAmount(amtEl.value);
-        if (!nameVal) return ui.invalid(nameEl, 'Name is required');
-        if (!Number.isFinite(amtVal) || amtVal <= 0) return ui.invalid(amtEl, 'Enter a positive amount');
+        if (!nameVal) {
+            ui.invalid(nameEl, 'Name is required');
+            return nameEl.focus();
+        }
+        if (!Number.isFinite(amtVal) || amtVal <= 0) {
+            ui.invalid(amtEl, 'Enter a positive amount');
+            return amtEl.focus();
+        }
 
         const payload = {
             type: currentType,
@@ -766,13 +854,13 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
             date: buildTxTimestamp(currentDate),
         };
 
-        try {
+        await submitModal(m, { name: 'tx-name', amount: 'tx-amount', currency: 'tx-currency', date: 'tx-date' }, async () => {
             if (isEdit && savedTx) {
                 await api.put(spaceUrl(`/transactions/${savedTx.id}?scope=${encodeURIComponent(editScope)}`), payload);
                 dirtyOnClose = true;
                 await uploadPending(savedTx.id);
                 dirtyOnClose = false;
-                ui.toast('Transaction updated', { tone: 'green', icon: 'circle-check' });
+                ui.toast('Transaction updated', { kind: 'success' });
                 m.close();
             } else {
                 const created = await api.post(spaceUrl('/transactions'), payload);
@@ -786,7 +874,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 if (submitBtn) submitBtn.lastElementChild.textContent = 'Save';
                 await uploadPending(created.id);
                 dirtyOnClose = false;
-                ui.toast('Transaction added', { tone: 'green', icon: 'circle-check' });
+                ui.toast('Transaction added', { kind: 'success' });
                 if (addMore) {
                     savedTx = null;
                     isEdit = false;
@@ -805,9 +893,7 @@ function openTransactionModal({ tx = null, onSaved = null } = {}) {
                 }
             }
             onSaved ? onSaved() : app.refresh();
-        } catch (err) {
-            ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
-        }
+        });
     });
 }
 
@@ -836,7 +922,7 @@ function openTransactionDetail(tx) {
             ${tx.notes ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Notes</p><div class="${ui.cls.well} whitespace-pre-wrap p-4 text-sm leading-relaxed text-subtext1">${ui.esc(tx.notes)}</div></section>` : ''}
             ${atts ? `<section class="flex flex-col gap-2"><p class="${ui.cls.label} px-1">Attachments</p><ul class="flex flex-col gap-2">${atts}</ul></section>` : ''}
         </div>`,
-        footer: `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}`,
+        footer: canWrite() ? `${ui.button('Delete', { variant: 'danger', icon: 'trash-2', attrs: 'data-det-delete' })}${ui.button('Edit', { variant: 'primary', icon: 'pencil', attrs: 'data-det-edit' })}` : '',
     });
 
     m.el.addEventListener('click', async (e) => {
@@ -925,8 +1011,14 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
         const notesEl = form.querySelector('[data-name="rec-notes"]');
         const nameVal = nameEl.value.trim();
         const amtVal = parseAmount(amtEl.value);
-        if (!nameVal) return ui.invalid(nameEl, 'Name is required');
-        if (!Number.isFinite(amtVal) || amtVal <= 0) return ui.invalid(amtEl, 'Enter a positive amount');
+        if (!nameVal) {
+            ui.invalid(nameEl, 'Name is required');
+            return nameEl.focus();
+        }
+        if (!Number.isFinite(amtVal) || amtVal <= 0) {
+            ui.invalid(amtEl, 'Enter a positive amount');
+            return amtEl.focus();
+        }
 
         const payload = {
             name: nameVal,
@@ -944,22 +1036,21 @@ function openRecurringModal({ rule = null, mode = 'create', onSaved = null } = {
             timezoneOffsetMin: tzOffset(),
         };
         const q = `?today=${encodeURIComponent(todayYMD())}`;
-        try {
+        const fields = { name: 'rec-name', amount: 'rec-amount', currency: 'rec-currency', startDate: 'rec-start', endDate: 'rec-end', intervalDays: 'rec-days' };
+        await submitModal(m, fields, async () => {
             if (isResume) {
                 await api.post(spaceUrl(`/recurring/${rule.id}/resume${q}`), payload);
-                ui.toast('Recurring rule resumed', { tone: 'green', icon: 'play' });
+                ui.toast('Recurring rule resumed', { kind: 'success', icon: 'play' });
             } else if (isEdit) {
                 await api.put(spaceUrl(`/recurring/${rule.id}${q}&scope=${editScope}`), payload);
-                ui.toast('Recurring rule saved', { tone: 'green', icon: 'circle-check' });
+                ui.toast('Recurring rule saved', { kind: 'success' });
             } else {
                 await api.post(spaceUrl(`/recurring${q}`), payload);
-                ui.toast('Recurring rule created', { tone: 'green', icon: 'circle-check' });
+                ui.toast('Recurring rule created', { kind: 'success' });
             }
             m.close();
             onSaved ? onSaved() : app.refresh();
-        } catch (err) {
-            ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
-        }
+        });
     });
 }
 
@@ -1050,7 +1141,7 @@ function openImportModal() {
             ${ui.dropZone({ name: 'imp-file', title: 'Drop a CSV export', hint: 'Supports ExpenseOwl v4, Actual Budget, Firefly III, YNAB, Mint, or custom CSV', accept: '.csv' })}
             <div data-imp-config class="hidden flex-col gap-4"></div>
         </div>`,
-        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', disabled: true, attrs: 'data-imp-go' })}`,
+        footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Import', { icon: 'check', variant: 'primary', type: 'submit', disabled: true, attrs: 'data-imp-go' })}`,
     });
 
     const cfgHost = m.el.querySelector('[data-imp-config]');
@@ -1110,7 +1201,7 @@ function openImportModal() {
             if (!file) return;
             const rows = ui.csv.parse(await file.text());
             if (rows.length < 2) {
-                ui.toast('CSV needs a header row and at least one data row', { tone: 'peach', icon: 'circle-alert' });
+                ui.toast('CSV needs a header row and at least one data row', { kind: 'warning' });
                 return;
             }
             parsedHeaders = rows[0].map((h) => h.trim());
@@ -1136,18 +1227,14 @@ function openImportModal() {
         if (e.target.closest('[data-imp-go]') && !goBtn.disabled) {
             const transactions = validRows();
             if (!transactions.length) return;
-            goBtn.disabled = true;
-            try {
+            await submitModal(m, {}, async () => {
                 const res = await api.post(spaceUrl('/import/transactions'), { transactions, skipDuplicates, replaceCategories, timezoneOffsetMin: tzOffset() });
                 state.config = await api.get(spaceUrl('/config'));
                 m.close();
-                ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { tone: 'green', icon: 'circle-check', timeout: 5000 });
-                if (res.errors?.length) ui.toast(`Rejected ${res.errors.length} row${res.errors.length === 1 ? '' : 's'}. ${res.errors[0]}`, { tone: 'peach', icon: 'triangle-alert', timeout: 8000 });
+                ui.toast(`Imported ${res.imported} transaction${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`, { kind: 'success', timeout: 5000 });
+                if (res.errors?.length) ui.toast(`Rejected ${res.errors.length} row${res.errors.length === 1 ? '' : 's'}. ${res.errors[0]}`, { kind: 'warning', timeout: 8000 });
                 app.refresh();
-            } catch (err) {
-                goBtn.disabled = false;
-                ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
-            }
+            });
         }
     });
 }
@@ -1189,7 +1276,7 @@ const pages = {
             if (!state.spaceId) return noSpacePage('Overview');
             return pinnedPage(pageHead('Overview', `<span data-ov-period class="flex flex-wrap items-center gap-3 max-sm:contents"></span>
                     <span data-ov-filters class="ml-auto flex items-center gap-2 max-sm:contents"></span>
-                    <span class="max-sm:ml-auto">${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}</span>`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
+                    <span class="max-sm:ml-auto">${headAdd('Add', 'tx-add')}</span>`), scrollBody('', 'data-overview-body', 'flex flex-col gap-4'));
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1213,7 +1300,7 @@ const pages = {
                     currency: state.currency || state.config.defaultCurrency,
                     category: ov.category,
                     today: todayYMD(),
-                    tzOffset: String(tzOffset()),
+                    ...zoneParams(),
                 });
                 if (isCycle) {
                     params.set('start', state.cycle.startDate);
@@ -1238,44 +1325,34 @@ const pages = {
                         ${ui.meter(c.percent, catTone(c.category))}
                     </button></li>`).join('')}</ul>` : ui.empty({ icon: 'folder', title: 'No expenses yet', hint: 'Expense categories appear here once recorded.', fill: false });
 
-                const recentHtml = data.recent.length ? `<ul class="flex flex-col gap-1">${data.recent.map((tx) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
-                        ${ui.tile(tx.type === 'income' ? 'arrow-down-left' : 'arrow-up-right', tx.type === 'income' ? 'green' : 'red', 'sm')}
+                const { unusual, regular } = data.insights;
+                const unusualHtml = unusual.length ? `<ul class="flex flex-col gap-1">${unusual.map(({ transaction: tx, typical, ratio }) => `<li><button type="button" data-ov-tx="${ui.esc(tx.id)}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-surface0/50 ${ui.cls.focus}">
                         <span class="min-w-0 flex-1">
                             <span class="flex items-center gap-1.5">
                                 ${userAvatar(tx.userId, 'size-6 text-xs')}
                                 <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</span>
-                                ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}
                                 ${tx.attachments?.length ? '<i data-icon="paperclip" class="size-3.5 shrink-0 text-overlay1"></i>' : ''}
                             </span>
                             <span class="mt-0.5 block truncate text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</span>
                         </span>
-                        <span class="shrink-0 text-right">${renderAmount(tx)}</span>
-                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'receipt-text', title: 'No transactions in this period', hint: 'Add an expense or income to start tracking.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }), fill: false });
+                        <span class="flex shrink-0 flex-col items-end gap-0.5">
+                            <span>${renderAmount(tx)}</span>
+                            <span class="text-xs text-overlay1 tabular-nums">${ratio.toFixed(1)}× typical ${ui.esc(fmtMoney(typical, tx.currency))}</span>
+                        </span>
+                    </button></li>`).join('')}</ul>` : ui.empty({ icon: 'circle-check', title: 'Nothing unusual', hint: 'Expenses far above the usual amount for their category appear here.', fill: false });
 
-                const insightsHtml = `<div class="flex flex-col gap-5">
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Largest Expenses</p>
-                        ${data.insights.largestExpenses?.length ? `<ul class="flex flex-col gap-1">${data.insights.largestExpenses.map((tx) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0"><p class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(tx.name)}</p><p class="text-xs text-overlay1">${ui.esc(tx.category)} · ${fmtLocalDate(tx.date)}</p></div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-red tabular-nums">${ui.esc(fmtMoney(tx.amount, tx.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">No expenses recorded in this period.</p>'}
-                    </section>
-                    <section class="flex flex-col gap-2">
-                        <p class="${ui.cls.label} px-1">Consistent & Recurring Spend</p>
-                        ${data.insights.consistentItems?.length ? `<ul class="flex flex-col gap-1">${data.insights.consistentItems.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 hover:bg-surface0/50">
-                            <div class="min-w-0">
-                                <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
-                                <p class="text-xs text-overlay1">${ui.esc(it.category)} · ${it.months} month${it.months === 1 ? '' : 's'} · avg ${ui.esc(fmtMoney(it.avgMonthly, data.currency))}/mo</p>
-                            </div>
-                            <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.total, data.currency))}</span>
-                        </li>`).join('')}</ul>` : '<p class="px-1 text-sm text-overlay1">Items appearing across multiple months will surface here.</p>'}
-                    </section>
-                </div>`;
+                const regularHtml = regular.length ? `<ul class="flex flex-col gap-1">${regular.map((it) => `<li class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 hover:bg-surface0/50">
+                        <div class="min-w-0">
+                            <p class="flex items-center gap-1.5 text-sm font-medium text-text"><span class="${ui.cls.rowText}">${ui.esc(it.name)}</span>${it.recurring ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve"></i>' : ''}</p>
+                            <p class="mt-0.5 truncate text-xs text-overlay1">${ui.esc(it.category)} · ${it.cycles} of ${it.window} cycles</p>
+                        </div>
+                        <span class="shrink-0 font-mono text-sm font-medium text-subtext1 tabular-nums">${ui.esc(fmtMoney(it.monthly, data.currency))}<span class="text-xs font-normal text-overlay1">/mo</span></span>
+                    </li>`).join('')}</ul>` : ui.empty({ icon: 'repeat', title: 'No regular spending yet', hint: 'Expenses that show up in most of the last 6 complete cycles appear here.', fill: false });
 
-                const tabs = { categories: categoriesHtml, recent: recentHtml, insights: insightsHtml };
+                const tabs = { categories: categoriesHtml, unusual: unusualHtml, regular: regularHtml };
                 const hasChart = isCycle ? expCats.length : data.series.length;
                 const chartHtml = hasChart
-                    ? `<div class="relative ${isCycle ? 'h-56' : 'h-72'} w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-ov-chart data-cursor="crosshair"></canvas></div>`
+                    ? `<div class="relative ${isCycle ? 'h-56' : 'h-72'} w-full lg:h-auto lg:min-h-0 lg:flex-1"><canvas data-ov-chart data-cursor="crosshair" class="cursor-crosshair"></canvas></div>`
                     : ui.empty({ icon: isCycle ? 'chart-pie' : 'chart-line', title: isCycle ? 'No expenses to chart' : 'No data for this period', fill: false });
 
                 const body = el.querySelector('[data-overview-body]');
@@ -1295,7 +1372,7 @@ const pages = {
                             ${chartHtml}
                         </section>
                         <section class="${ui.cls.panel} flex min-w-0 flex-col gap-4 p-5 lg:col-span-5 lg:min-h-0">
-                            <header>${ui.segmented({ name: 'ov-tab', value: ov.tab, options: [{ value: 'categories', label: 'Categories' }, { value: 'recent', label: 'Recent' }, { value: 'insights', label: 'Insights' }] })}</header>
+                            <header>${ui.segmented({ name: 'ov-tab', value: ov.tab, options: [{ value: 'categories', label: 'Categories' }, { value: 'unusual', label: 'Unusual' }, { value: 'regular', label: 'Regular' }] })}</header>
                             <div data-ov-tab-body data-scroll="lane" class="-mr-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                                 ${Object.entries(tabs).map(([key, html]) => `<div data-ov-tab="${key}" class="${ov.tab === key ? '' : 'hidden'}">${html}</div>`).join('')}
                             </div>
@@ -1306,8 +1383,8 @@ const pages = {
                 body.onclick = (e) => {
                     const txBtn = e.target.closest('[data-ov-tx]');
                     if (txBtn) {
-                        const tx = data.recent.find((t) => t.id === txBtn.dataset.ovTx);
-                        if (tx) openTransactionDetail(tx);
+                        const hit = unusual.find((u) => u.transaction.id === txBtn.dataset.ovTx);
+                        if (hit) openTransactionDetail(hit.transaction);
                         return;
                     }
                     const catBtn = e.target.closest('[data-ov-cat]');
@@ -1416,7 +1493,7 @@ const pages = {
                     ] })}
                     <span data-tx-clear class="empty:hidden max-sm:hidden"></span>
                     <span data-tx-cur class="empty:hidden"></span>
-                    <span class="ml-auto">${ui.button('Add', { icon: 'plus', variant: 'primary', action: 'tx-add', collapse: true })}</span>`), `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
+                    <span class="ml-auto">${headAdd('Add', 'tx-add')}</span>`), `<section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col">
                     <div data-tx-bulk class="hidden shrink-0 items-center gap-2 px-3 pt-3"></div>
                     <div data-tx-table-host class="relative flex min-h-0 flex-1 flex-col p-2"></div>
                 </section>`);
@@ -1496,7 +1573,7 @@ const pages = {
                     q: tv.search,
                     sortBy: tv.sortBy,
                     sortDir: tv.sortDir,
-                    tzOffset: String(tzOffset()),
+                    ...zoneParams(),
                 });
                 if (!tv.allDates && state.cycle) {
                     params.set('start', state.cycle.startDate);
@@ -1547,50 +1624,58 @@ const pages = {
                 ui.icons(host);
             };
 
+            const BATCH = 100;
+            let more = null;
+            this.away.signal.addEventListener('abort', () => more?.disconnect());
+
+            const rowHtml = (tx, writable) => {
+                const checked = tv.selected.has(tx.id);
+                const tags = tx.tags?.length ? `<span class="flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : '';
+                return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
+                    ${writable ? `<td class="px-2 py-2.5 sm:px-3">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>` : ''}
+                    <td class="px-2 py-2.5 sm:px-3">
+                        <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full min-w-0 rounded-lg text-left ${ui.cls.focus}">
+                            <span class="flex items-center gap-1.5">
+                                ${userAvatar(tx.userId, 'size-6 text-xs')}
+                                <span class="min-w-0 font-medium text-text wrap-anywhere">${ui.esc(tx.name)}</span>
+                                ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
+                                ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-icon="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
+                            </span>
+                            ${tx.notes ? `<span class="mt-0.5 block w-0 min-w-full truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
+                            <span class="mt-0.5 block text-xs text-overlay1 md:hidden"><span class="sm:hidden">${ui.esc(tx.category)} · </span>${fmtLocalDate(tx.date)}</span>
+                            ${tags ? `<span class="mt-1 block lg:hidden">${tags}</span>` : ''}
+                        </button>
+                    </td>
+                    <td class="px-2 py-2.5 sm:px-3 max-lg:hidden">${tags}</td>
+                    <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
+                    <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
+                    <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap">${renderAmount(tx)}</td>
+                    ${writable ? `<td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>` : ''}
+                </tr>`;
+            };
+
             const drawTable = (data) => {
+                more?.disconnect();
                 const host = el.querySelector('[data-tx-table-host]');
                 if (!data.transactions.length) {
-                    host.innerHTML = ui.empty({ icon: 'receipt-text', title: 'No transactions found', hint: 'Try adjusting your filters or add a new transaction.', action: ui.button('Add transaction', { icon: 'plus', variant: 'primary', size: 'sm', action: 'tx-add' }) });
+                    host.innerHTML = ui.empty({ icon: 'receipt-text', title: 'No transactions found', hint: canWrite() ? 'Try adjusting your filters or add a new transaction.' : 'Try adjusting your filters.', action: emptyAdd('Add transaction', 'tx-add') });
                     ui.icons(host);
                     return;
                 }
                 const th = 'px-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
                 const allChecked = data.transactions.every((t) => tv.selected.has(t.id));
+                const writable = canWrite();
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
-                        <th class="${th} w-px">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>
+                        ${writable ? `<th class="${th} w-px">${rowCheck(allChecked, 'Select all', 'data-tx-check-all')}</th>` : ''}
                         <th class="${th}">Transaction</th>
                         <th class="${th} max-lg:hidden">Tags</th>
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-md:hidden">Date</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th} w-px"></th>
+                        ${writable ? `<th class="${th} w-px"></th>` : ''}
                     </tr></thead>
-                    <tbody>${data.transactions.map((tx) => {
-                        const checked = tv.selected.has(tx.id);
-                        const tags = tx.tags?.length ? `<span class="flex flex-wrap gap-1">${tx.tags.map((t) => ui.chip(t, { mono: true })).join('')}</span>` : '';
-                        return `<tr data-tx-row="${ui.esc(tx.id)}" class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl ${checked ? 'bg-surface0' : ''}">
-                            <td class="px-2 py-2.5 sm:px-3">${rowCheck(checked, `Select ${tx.name}`, `data-tx-check="${ui.esc(tx.id)}"`)}</td>
-                            <td class="px-2 py-2.5 sm:px-3">
-                                <button type="button" data-tx-open="${ui.esc(tx.id)}" class="block w-full min-w-0 rounded-lg text-left ${ui.cls.focus}">
-                                    <span class="flex items-center gap-1.5">
-                                        ${userAvatar(tx.userId, 'size-6 text-xs')}
-                                        <span class="min-w-0 font-medium text-text wrap-anywhere">${ui.esc(tx.name)}</span>
-                                        ${tx.recurringId ? '<i data-icon="repeat" class="size-3.5 shrink-0 text-mauve" data-tip="Recurring"></i>' : ''}
-                                        ${tx.attachments?.length ? `<span class="inline-flex items-center gap-0.5 text-xs text-overlay1" data-tip="${tx.attachments.length} attachment(s)"><i data-icon="paperclip" class="size-3"></i>${tx.attachments.length}</span>` : ''}
-                                    </span>
-                                    ${tx.notes ? `<span class="mt-0.5 block w-0 min-w-full truncate text-xs text-overlay1">${ui.esc(tx.notes)}</span>` : ''}
-                                    <span class="mt-0.5 block text-xs text-overlay1 md:hidden"><span class="sm:hidden">${ui.esc(tx.category)} · </span>${fmtLocalDate(tx.date)}</span>
-                                    ${tags ? `<span class="mt-1 block lg:hidden">${tags}</span>` : ''}
-                                </button>
-                            </td>
-                            <td class="px-2 py-2.5 sm:px-3 max-lg:hidden">${tags}</td>
-                            <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(tx.category, { tone: catTone(tx.category), action: 'tx-filter-cat', attrs: `data-cat="${ui.esc(tx.category)}"` })}</td>
-                            <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-md:hidden">${fmtLocalDate(tx.date)}</td>
-                            <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap">${renderAmount(tx)}</td>
-                            <td class="px-1 py-1 text-right whitespace-nowrap">${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-tx-edit="${ui.esc(tx.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-tx-delete="${ui.esc(tx.id)}"` })}</td>
-                        </tr>`;
-                    }).join('')}</tbody>
+                    <tbody>${data.transactions.slice(0, BATCH).map((tx) => rowHtml(tx, writable)).join('')}</tbody>
                 </table></div>
                 <footer class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-2 text-xs text-overlay1">
                     <span>${data.transactions.length} transaction${data.transactions.length === 1 ? '' : 's'}</span>
@@ -1601,6 +1686,31 @@ const pages = {
                     </span>
                 </footer>`;
                 ui.icons(host);
+                const scroller = host.querySelector('[data-scroll]');
+                const tbody = host.querySelector('tbody');
+                let shown = Math.min(BATCH, data.transactions.length);
+                if (shown >= data.transactions.length) return;
+                more = new IntersectionObserver((entries) => {
+                    if (!entries.some((e) => e.isIntersecting)) return;
+                    const t = document.createElement('template');
+                    t.innerHTML = `<table><tbody>${data.transactions.slice(shown, shown + BATCH).map((tx) => rowHtml(tx, writable)).join('')}</tbody></table>`;
+                    ui.icons(t.content);
+                    tbody.append(...t.content.querySelector('tbody').children);
+                    shown += BATCH;
+                    more.disconnect();
+                    if (shown < data.transactions.length) more.observe(tbody.lastElementChild);
+                }, { root: scroller, rootMargin: '0px 0px 600px 0px' });
+                more.observe(tbody.lastElementChild);
+            };
+
+            const paintChecks = () => {
+                const host = el.querySelector('[data-tx-table-host]');
+                host.querySelectorAll('[data-tx-row]').forEach((row) => {
+                    const on = tv.selected.has(row.dataset.txRow);
+                    row.classList.toggle('bg-surface0', on);
+                    setRowCheck(row.querySelector('[data-tx-check]'), on);
+                });
+                setRowCheck(host.querySelector('[data-tx-check-all]'), Boolean(lastData?.transactions.length) && lastData.transactions.every((t) => tv.selected.has(t.id)));
             };
 
             const openBulkEdit = () => {
@@ -1635,17 +1745,13 @@ const pages = {
                     e.preventDefault();
                     const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v.length));
                     if (!Object.keys(set).length) return;
-                    apply.disabled = true;
-                    try {
+                    await submitModal(m, {}, async () => {
                         const res = await api.post(spaceUrl('/transactions/bulk/update'), { ids, patch: set });
                         m.close();
                         tv.selected.clear();
-                        ui.toast(`Updated ${res.updated} transaction${res.updated === 1 ? '' : 's'}`, { tone: 'green', icon: 'circle-check' });
+                        ui.toast(`Updated ${res.updated} transaction${res.updated === 1 ? '' : 's'}`, { kind: 'success' });
                         fetchAndDraw();
-                    } catch (err) {
-                        apply.disabled = false;
-                        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
-                    }
+                    });
                 });
             };
 
@@ -1689,7 +1795,7 @@ const pages = {
                     const id = chk.dataset.txCheck;
                     if (tv.selected.has(id)) tv.selected.delete(id);
                     else tv.selected.add(id);
-                    if (lastData) drawTable(lastData);
+                    paintChecks();
                     drawBulk();
                     return;
                 }
@@ -1697,7 +1803,7 @@ const pages = {
                     const allChecked = lastData.transactions.every((t) => tv.selected.has(t.id));
                     if (allChecked) lastData.transactions.forEach((t) => tv.selected.delete(t.id));
                     else lastData.transactions.forEach((t) => tv.selected.add(t.id));
-                    drawTable(lastData);
+                    paintChecks();
                     drawBulk();
                 }
             });
@@ -1711,14 +1817,14 @@ const pages = {
                 fetchAndDraw();
             });
             ui.on('tx-bulk-edit', openBulkEdit);
-            ui.on('tx-bulk-clear', () => { tv.selected.clear(); if (lastData) drawTable(lastData); drawBulk(); });
+            ui.on('tx-bulk-clear', () => { tv.selected.clear(); paintChecks(); drawBulk(); });
             ui.on('tx-bulk-delete', async () => {
                 const ids = [...tv.selected];
                 const { ok } = await ui.confirm({ title: `Delete ${ids.length} transactions?`, message: 'All selected transactions and their attachments will be deleted.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
                 if (ok) {
-                    await api.post(spaceUrl('/transactions/bulk/delete'), { ids });
+                    const res = await api.post(spaceUrl('/transactions/bulk/delete'), { ids });
                     tv.selected.clear();
-                    ui.toast(`Deleted ${ids.length} transactions`, { tone: 'red', icon: 'trash-2' });
+                    ui.toast(`Deleted ${res.deleted} transaction${res.deleted === 1 ? '' : 's'}`, { icon: 'trash-2' });
                     fetchAndDraw();
                 }
             });
@@ -1733,7 +1839,7 @@ const pages = {
         render() {
             if (!state.spaceId) return noSpacePage('Recurring');
             return pinnedPage(pageHead('Recurring', `${ui.segmented({ name: 'rec-filter', value: state.recurringFilter, ground: true, options: [{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }, { value: 'all', label: 'All' }] })}
-                    <span class="ml-auto">${ui.button('New Rule', { icon: 'plus', variant: 'primary', action: 'rec-add', collapse: true })}</span>`), `<div data-rec-summary class="mb-4 grid shrink-0 grid-cols-2 gap-3 empty:hidden"></div><section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col"><div data-rec-list class="relative flex min-h-0 flex-1 flex-col p-2"></div></section>`);
+                    <span class="ml-auto">${headAdd('New Rule', 'rec-add')}</span>`), `<div data-rec-summary class="mb-4 grid shrink-0 grid-cols-2 gap-3 empty:hidden"></div><section class="${ui.cls.panel} flex min-h-0 flex-1 flex-col"><div data-rec-list class="relative flex min-h-0 flex-1 flex-col p-2"></div></section>`);
         },
         async mount(el) {
             if (!state.spaceId) return;
@@ -1742,7 +1848,7 @@ const pages = {
                 const filtered = rules.filter((r) => state.recurringFilter === 'all' || (state.recurringFilter === 'active' ? r.active : !r.active));
 
                 const summary = el.querySelector('[data-rec-summary]');
-                const active = rules.filter((r) => r.active);
+                const active = rules.filter((r) => r.active && r.nextDate);
                 const perMonth = (type) => {
                     const totals = new Map();
                     for (const r of active.filter((x) => x.type === type)) totals.set(r.currency, (totals.get(r.currency) || 0) + r.amount * monthlyFactor(r));
@@ -1753,13 +1859,14 @@ const pages = {
 
                 const host = el.querySelector('[data-rec-list]');
                 if (!filtered.length) {
-                    host.innerHTML = ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: 'Recurring rules automatically create transactions up to today.', action: ui.button('New Rule', { icon: 'plus', variant: 'primary', size: 'sm', action: 'rec-add' }) });
+                    host.innerHTML = ui.empty({ icon: 'repeat', title: 'No recurring rules', hint: canWrite() ? 'Recurring rules automatically create transactions up to today.' : '', action: emptyAdd('New Rule', 'rec-add') });
                     ui.icons(host);
                     return;
                 }
                 const th = 'px-2 pt-2 pb-2 sm:px-3 text-left text-[11px] font-medium uppercase tracking-wider whitespace-nowrap text-overlay1';
                 const next = (r) => (r.nextDate ? ui.fmtDate(r.nextDate) : r.active ? 'Ended' : 'Paused');
                 const interval = (r) => `${intervalLabel(r)}${r.endDate ? ` until ${ui.fmtDate(r.endDate)}` : ''}`;
+                const writable = canWrite();
                 host.innerHTML = `<div data-scroll="lane" class="min-h-0 flex-1 overflow-auto"><table class="w-full border-separate border-spacing-0 text-sm">
                     <thead class="sticky top-0 z-10 bg-mantle"><tr>
                         <th class="${th}">Rule</th>
@@ -1767,7 +1874,7 @@ const pages = {
                         <th class="${th} max-sm:hidden">Category</th>
                         <th class="${th} max-sm:hidden">Next</th>
                         <th class="${th} text-right">Amount</th>
-                        <th class="${th} w-px"></th>
+                        ${writable ? `<th class="${th} w-px"></th>` : ''}
                     </tr></thead>
                     <tbody>${filtered.map((r) => `<tr class="transition-colors hover:bg-surface0/50 [&>td:first-child]:rounded-l-2xl [&>td:last-child]:rounded-r-2xl">
                         <td class="px-2 py-2.5 sm:px-3">
@@ -1782,9 +1889,9 @@ const pages = {
                         <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap max-sm:hidden">${ui.chip(r.category, { tone: catTone(r.category) })}</td>
                         <td class="px-2 py-2.5 sm:px-3 whitespace-nowrap font-mono text-xs text-overlay1 tabular-nums max-sm:hidden">${ui.esc(next(r))}</td>
                         <td class="px-2 py-2.5 sm:px-3 text-right whitespace-nowrap font-mono text-sm font-medium tabular-nums ${r.type === 'income' ? 'text-green' : 'text-red'}">${ui.esc(fmtMoney(r.amount, r.currency))}</td>
-                        <td class="px-1 py-1 text-right whitespace-nowrap">${r.active
+                        ${writable ? `<td class="px-1 py-1 text-right whitespace-nowrap">${r.active
                             ? ui.iconButton('pause', { tip: 'Pause', size: 'sm', attrs: `data-rec-pause="${ui.esc(r.id)}"` })
-                            : ui.iconButton('play', { tip: 'Resume', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</td>
+                            : ui.iconButton('play', { tip: 'Resume', size: 'sm', attrs: `data-rec-resume="${ui.esc(r.id)}"` })}${ui.iconButton('pencil', { tip: 'Edit', size: 'sm', attrs: `data-rec-edit="${ui.esc(r.id)}"` })}${ui.iconButton('trash-2', { tip: 'Delete', size: 'sm', variant: 'danger', attrs: `data-rec-del="${ui.esc(r.id)}"` })}</td>` : ''}
                     </tr>`).join('')}</tbody>
                 </table></div>`;
                 ui.icons(host);
@@ -1793,7 +1900,7 @@ const pages = {
                     const pauseBtn = e.target.closest('[data-rec-pause]');
                     if (pauseBtn) {
                         await api.post(spaceUrl(`/recurring/${pauseBtn.dataset.recPause}/pause`), {});
-                        ui.toast('Rule paused; past transactions preserved', { tone: 'neutral', icon: 'pause' });
+                        ui.toast('Rule paused; past transactions preserved', { icon: 'pause' });
                         draw();
                         return;
                     }
@@ -1824,7 +1931,7 @@ const pages = {
                         if (ok) {
                             const delHist = modalEl.querySelector('[data-name="del-history"]')?.getAttribute('aria-checked') === 'true';
                             await api.del(spaceUrl(`/recurring/${r.id}?deleteHistory=${delHist}`));
-                            ui.toast('Recurring rule deleted', { tone: 'red', icon: 'trash-2' });
+                            ui.toast('Recurring rule deleted', { icon: 'trash-2' });
                             draw();
                         }
                     }
@@ -1852,28 +1959,29 @@ const pages = {
             const panel = (title, body) => `<section class="${ui.cls.panel} flex flex-col gap-4 p-5"><h2 class="font-display text-[16px] font-medium text-text">${title}</h2>${body}</section>`;
             const group = (key, panels) => `<div data-set-tab="${key}" class="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 3xl:grid-cols-4 ${tab === key ? '' : 'hidden'}">${panels}</div>`;
 
-            const ledger = hasSpace ? group('ledger', `
+            const exports = `${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
+                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}`;
+            const ledger = !hasSpace ? '' : !canWrite() ? group('ledger', panel('Export', `<div class="flex flex-wrap gap-2">${exports}</div>`)) : group('ledger', `
                 ${panel('General & Billing Cycle', `
                     ${ui.field('Default Currency', ui.select({ name: 'set-currency', value: cfg.defaultCurrency, searchable: true, options: currencyOptions() }))}
                     ${authUI.settingRow('Cycle Start Day', 'Day of the month each billing cycle begins (1-31)', ui.stepper({ name: 'set-cycle-day', value: cfg.cycleStartDay, min: 1, max: 31 }))}
                     ${authUI.settingRow('Cycle Label', 'Name a cycle after its start or end month', ui.segmented({ name: 'set-cycle-label', value: cfg.cycleLabel, options: [{ value: 'start_month', label: 'Start Month' }, { value: 'end_month', label: 'End Month' }] }))}`)}
                 ${panel('Categories', `
-                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, { tone: catTone(c), remove: c === 'Uncategorized' ? '' : 'cat-del' })).join('')}</div>
+                    <div class="flex flex-wrap gap-1.5">${cfg.categories.map((c) => ui.chip(c, c === 'Uncategorized' ? { tone: catTone(c) } : { tone: catTone(c), remove: 'cat-del', action: 'cat-rename', tip: 'Rename' })).join('')}</div>
                     <form data-add-cat class="flex gap-2">
                         <div class="flex-1">${ui.input({ name: 'new-cat', placeholder: 'Add category' })}</div>
                         ${ui.button('Add', { icon: 'plus', type: 'submit' })}
                     </form>`)}
                 ${panel('Import & Export', `<div class="flex flex-wrap gap-2">
                     ${ui.button('Guided Import', { icon: 'file-up', action: 'open-import' })}
-                    ${ui.button('Export CSV', { icon: 'file-spreadsheet', action: 'exp-csv' })}
-                    ${ui.button('Full ZIP Backup', { icon: 'archive', action: 'exp-zip' })}
+                    ${exports}
                     ${ui.fileButton({ name: 'restore-zip', label: 'Restore ZIP', icon: 'upload', accept: '.zip', variant: 'secondary' })}
-                </div>`)}`) : '';
+                </div>`)}`);
 
             const account = `<div data-set-tab="account" class="grid items-start gap-4 lg:grid-cols-2 ${tab === 'account' ? '' : 'hidden'}">
                 <div class="flex flex-col gap-4">
                     ${authUI.renderPasswordPanel()}
-                    ${panel('Appearance', authUI.settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'set-light', label: 'Light Mode', checked: ui.theme.light() })))}
+                    ${panel('Appearance', authUI.appearanceRows())}
                 </div>
                 <div class="flex flex-col gap-4">
                     ${authUI.renderMFAPanel(state.me)}
@@ -1890,7 +1998,7 @@ const pages = {
                 if (!(await saveConfig(patch))) return;
                 state.currency = state.config.defaultCurrency;
                 await loadCycle();
-                ui.toast('Settings saved', { tone: 'green', icon: 'circle-check', timeout: 2000 });
+                ui.toast('Settings saved', { kind: 'success', timeout: 2000 });
             };
 
             el.addEventListener('ui-change', async (e) => {
@@ -1900,7 +2008,7 @@ const pages = {
                     const d = Number(value);
                     if (d >= 1 && d <= 31) saveSettings({ cycleStartDay: d });
                 } else if (name === 'set-cycle-label') saveSettings({ cycleLabel: value });
-                else if (name === 'set-light') ui.theme.set(value);
+                else if (name === 'light-mode' || name === 'drawn-pointer') authUI.applyAppearance(name, value);
                 else if (name === 'set-tab') {
                     state.settingsTab = value;
                     el.querySelectorAll('[data-set-tab]').forEach((g) => g.classList.toggle('hidden', g.dataset.setTab !== value));
@@ -1909,19 +2017,27 @@ const pages = {
                 else if (name === 'restore-zip') {
                     const file = value[0];
                     if (!file) return;
-                    const { ok } = await ui.confirm({ title: 'Restore from backup?', message: 'This replaces your current config and transaction shards with the archive contents.', confirmLabel: 'Restore', danger: true, icon: 'archive-restore' });
-                    if (!ok) return;
                     const fd = new FormData();
                     fd.append('file', file);
+                    let authors = [];
+                    try {
+                        ({ authors } = await api.req(spaceUrl('/import/backup/check'), { method: 'POST', body: fd }));
+                    } catch (err) {
+                        return ui.toast(err.message, { kind: 'error' });
+                    }
+                    const names = authors.map(memberName).filter(Boolean);
+                    const extra = names.length ? `<div class="pt-4">${ui.banner({ tone: 'peach', icon: 'triangle-alert', body: `This backup attributes entries to ${ui.esc(names.join(', '))}. Restoring keeps those authors.` })}</div>` : '';
+                    const { ok } = await ui.confirm({ title: 'Restore from backup?', message: 'This replaces your current config and transaction shards with the archive contents.', confirmLabel: 'Restore', danger: true, icon: 'archive-restore', extra });
+                    if (!ok) return;
                     try {
                         const res = await api.req(spaceUrl('/import/backup'), { method: 'POST', body: fd });
                         state.config = await api.get(spaceUrl('/config'));
                         state.currency = state.config.defaultCurrency;
                         await loadCycle();
-                        ui.toast(`Restored ${res.imported} transactions from backup`, { tone: 'green', icon: 'circle-check' });
+                        ui.toast(`Restored ${res.imported} transactions from backup`, { kind: 'success' });
                         app.refresh();
                     } catch (err) {
-                        ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                        ui.toast(err.message, { kind: 'error' });
                     }
                 }
             });
@@ -1934,12 +2050,13 @@ const pages = {
                 app.refresh();
             });
 
+            ui.on('cat-rename', (b) => openCategoryRename(b.dataset.value));
             ui.on('cat-del', async (b) => {
                 await saveSettings({ removeCategories: [b.dataset.value] });
                 app.refresh();
             });
             ui.on('open-import', () => openImportModal());
-            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?tzOffset=${tzOffset()}`); });
+            ui.on('exp-csv', () => { location.href = spaceUrl(`/export/csv?${new URLSearchParams(zoneParams())}`); });
             ui.on('exp-zip', async (b) => {
                 b.disabled = true;
                 ui.cursor.progress(true);
@@ -1951,7 +2068,7 @@ const pages = {
                     Object.assign(document.createElement('a'), { href: url, download: 'expenseowl-backup.zip' }).click();
                     URL.revokeObjectURL(url);
                 } catch (err) {
-                    ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                    ui.toast(err.message, { kind: 'error' });
                 } finally {
                     b.disabled = false;
                     ui.cursor.progress(false);
@@ -1980,7 +2097,7 @@ const app = {
         ui.cursor.init();
         ui.caret.init();
         window.addEventListener('unhandledrejection', (e) => {
-            if (e.reason?.status !== 401) ui.toast(e.reason?.message || 'Something went wrong', { tone: 'red', icon: 'circle-alert' });
+            if (e.reason?.status !== 401) ui.toast(e.reason?.message || 'Something went wrong', { kind: 'error' });
         });
 
         ui.on('tx-add', () => { if (state.spaceId) openTransactionModal(); });
@@ -1988,7 +2105,11 @@ const app = {
         ui.on('cycle-next', () => shiftCycle(1));
         ui.on('cycle-today', async () => { await loadCycle(); app.refresh(); });
         ui.on('sign-out', async () => {
-            try { await api.post('/api/auth/logout', {}); } catch {}
+            try {
+                await api.post('/api/auth/logout', {});
+            } catch (err) {
+                if (err.status !== 401) return ui.toast(err.message, { kind: 'error' });
+            }
             state.me = null;
             state.spaceId = '';
             state.config = null;
@@ -2041,7 +2162,7 @@ const app = {
         }
         state.config = await api.get(spaceUrl('/config'));
         state.currency = state.config.defaultCurrency;
-        await api.post(spaceUrl(`/recurring/materialize?today=${encodeURIComponent(todayYMD())}`), {}).catch(() => {});
+        if (canWrite()) await api.post(spaceUrl(`/recurring/materialize?today=${encodeURIComponent(todayYMD())}`), {}).catch(() => {});
         await loadCycle();
     },
 
@@ -2109,7 +2230,7 @@ const app = {
         ui.tooltip.hide();
         el.innerHTML = page.render();
         Promise.resolve(page.mount?.(el)).catch((err) => {
-            if (err.status !== 401) ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+            if (err.status !== 401) ui.toast(err.message, { kind: 'error' });
         });
         app.renderNav();
         ui.icons(el);
@@ -2140,7 +2261,7 @@ const app = {
                     value: s.id,
                     label: s.name,
                     icon: s.kind === 'shared' ? 'users' : 'user-round',
-                    hint: s.kind === 'shared' ? `${s.members.length} members` : 'Personal ledger',
+                    hint: s.kind === 'shared' ? `${s.members.length} members${s.perm === 'read' ? ' · View only' : ''}` : 'Personal ledger',
                 })),
             });
             ui.icons(switcher);

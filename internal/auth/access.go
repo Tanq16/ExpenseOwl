@@ -30,9 +30,12 @@ type Level struct {
 var (
 	Public  = Level{name: "public"}
 	Account = Level{name: "account"}
-	Authed  = Level{name: "authed"}
 	Admin   = Level{name: "admin"}
 )
+
+func Authed(perm Perm) Level {
+	return Level{name: "authed", perm: perm}
+}
 
 func Need(perm Perm, resolver SpaceResolver) Level {
 	return Level{name: "need", perm: perm, space: resolver}
@@ -67,6 +70,9 @@ func (a *Auth) Check(r *http.Request, lvl Level) (Access, int) {
 	if !ok {
 		return Access{}, http.StatusUnauthorized
 	}
+	if lvl.perm == Write && acc.Token != nil && acc.Token.Scope == TokenScopeRead {
+		return acc, http.StatusForbidden
+	}
 	switch lvl.name {
 	case "account":
 		if acc.Token != nil {
@@ -95,20 +101,30 @@ func (a *Auth) Check(r *http.Request, lvl Level) (Access, int) {
 type MemberView struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
+	Perm     Perm   `json:"perm"`
 }
 
 type SpaceView struct {
 	ID      string       `json:"id"`
 	Kind    string       `json:"kind"`
 	Name    string       `json:"name"`
+	Perm    Perm         `json:"perm,omitempty"`
 	Members []MemberView `json:"members"`
+}
+
+func parsePerm(s string) (Perm, bool) {
+	switch p := Perm(s); p {
+	case Read, Write:
+		return p, true
+	}
+	return "", false
 }
 
 func (a *Auth) spaceViewLocked(sp *Space) SpaceView {
 	members := make([]MemberView, 0, len(sp.Members))
-	for uid := range sp.Members {
+	for uid, perm := range sp.Members {
 		if u := a.users[uid]; u != nil {
-			members = append(members, MemberView{ID: u.ID, Username: u.Username})
+			members = append(members, MemberView{ID: u.ID, Username: u.Username, Perm: perm})
 		}
 	}
 	slices.SortFunc(members, func(x, y MemberView) int { return cmp.Compare(x.Username, y.Username) })
@@ -131,8 +147,10 @@ func (a *Auth) spaceViewLocked(sp *Space) SpaceView {
 func (a *Auth) userSpacesLocked(userID string) []SpaceView {
 	out := make([]SpaceView, 0)
 	for _, sp := range a.spaces {
-		if _, ok := sp.Members[userID]; ok {
-			out = append(out, a.spaceViewLocked(sp))
+		if perm, ok := sp.Members[userID]; ok {
+			view := a.spaceViewLocked(sp)
+			view.Perm = perm
+			out = append(out, view)
 		}
 	}
 	slices.SortFunc(out, func(x, y SpaceView) int {

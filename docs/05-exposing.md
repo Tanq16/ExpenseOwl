@@ -63,13 +63,14 @@ ExpenseOwl uses `X-Forwarded-For` for one thing: the client address in the admin
   ./expenseowl -trusted-proxies "127.0.0.0/8,::1/128,172.18.0.0/16"
   ```
 
-  For Docker, `docker network inspect <network>` shows the subnet. Arguments after the image name replace the image's defaults, so they repeat `-config` and `-listen`:
+  For Docker, `docker network inspect <network>` shows the subnet. Arguments after the image name replace the image's defaults, so they repeat `-config`, `-data`, and `-listen`:
 
   ```bash
   docker run -d --name expenseowl --network <network> \
-    -v $HOME/.expenseowl:/data \
+    -v $HOME/.expenseowl/config:/config \
+    -v $HOME/.expenseowl/data:/data \
     tanq16/expenseowl:latest \
-    -config /data -listen 0.0.0.0:8080 -trusted-proxies "172.18.0.0/16"
+    -config /config -data /data -listen 0.0.0.0:8080 -trusted-proxies "172.18.0.0/16"
   ```
 
   In a compose file, the same arguments go in `command:`.

@@ -47,15 +47,15 @@ Sign-in needs HTTPS or `localhost`. Over plain `http://` on a LAN address, the b
 
 ## 3. Create a user and their ledger
 
-In the admin's **Users** page, choose **New User**, enter a username, and pick where the user's transactions go:
+In the admin's **Users** page, choose **New User** and enter a username. Every new user gets a personal ledger that only they can see. The **Account** choice decides what comes with it:
 
-| Choice | What it creates |
+| Choice | What it adds |
 |---|---|
-| **Personal account** | A private ledger only this user can see |
-| **Join shared account** | No new ledger. The user joins an existing shared ledger |
+| **Personal account** | Nothing else |
+| **Join shared account** | The user joins an existing shared ledger with **Can edit** or **View only** access |
 | **New shared account** | A new shared ledger, named here, with this user as its first member |
 
-A user gets a personal ledger only through the first choice, at creation. [03-ledgers.md](03-ledgers.md) covers how personal and shared ledgers differ.
+[03-ledgers.md](03-ledgers.md) covers how personal and shared ledgers differ.
 
 **Create** shows the user's temporary password once. Copy it and send it to the user.
 

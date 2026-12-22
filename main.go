@@ -22,14 +22,15 @@ func main() {
 	if err != nil {
 		home = "."
 	}
-	configDir := flag.String("config", filepath.Join(home, ".config", "expenseowl"), "Directory holding settings and data")
+	configDir := flag.String("config", filepath.Join(home, ".config", "expenseowl"), "Directory holding accounts and sessions")
+	dataDir := flag.String("data", "./data", "Directory holding ledgers and attachments")
 	listen := flag.String("listen", "127.0.0.1:8080", "Address to listen on")
 	trustedProxies := flag.String("trusted-proxies", "127.0.0.0/8,::1/128", "Comma-separated CIDRs of trusted reverse proxies")
 	debug := flag.Bool("debug", false, "Log at debug level")
 	flag.Parse()
 
 	setupLogs(*debug)
-	slog.Info("starting", "version", Version, "config", *configDir)
+	slog.Info("starting", "version", Version, "config", *configDir, "data", *dataDir)
 
 	proxies, err := parsePrefixes(*trustedProxies)
 	if err != nil {
@@ -37,7 +38,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	store, err := ledger.NewStore(*configDir)
+	store, err := ledger.NewStore(*dataDir)
 	if err != nil {
 		slog.Error("failed to initialize store", "err", err)
 		os.Exit(1)

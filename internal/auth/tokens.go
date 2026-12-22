@@ -103,11 +103,17 @@ func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Acc
 		return
 	}
 	var in struct {
-		Name string `json:"name"`
-		Days int    `json:"days"`
+		Name  string `json:"name"`
+		Days  int    `json:"days"`
+		Scope string `json:"scope"`
 	}
 	if err := readAuthJSON(w, r, &in); err != nil {
 		respond.Error(w, r, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	in.Scope = cmp.Or(in.Scope, TokenScopeAll)
+	if in.Scope != TokenScopeAll && in.Scope != TokenScopeRead {
+		respond.Error(w, r, http.StatusBadRequest, "Token scope must be all or read")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -137,7 +143,7 @@ func (a *Auth) HandleTokenCreate(w http.ResponseWriter, r *http.Request, acc Acc
 		OwnerID: acc.User.ID,
 		Name:    in.Name,
 		Hash:    digest(value),
-		Scope:   "all",
+		Scope:   in.Scope,
 		Created: now,
 		Expires: exp,
 	}

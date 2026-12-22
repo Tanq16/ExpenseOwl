@@ -1,8 +1,19 @@
 const authUI = {
     loginNotice: '',
+    access: [{ value: 'write', label: 'Can edit', icon: 'pencil' }, { value: 'read', label: 'View only', icon: 'eye' }],
 
     settingRow(label, hint, control) {
         return `<div class="flex items-center justify-between gap-6 rounded-2xl px-3 py-2.5"><div class="min-w-0"><p class="text-sm text-text">${label}</p><p class="text-xs text-overlay1">${hint}</p></div><div class="shrink-0">${control}</div></div>`;
+    },
+
+    appearanceRows() {
+        return `${authUI.settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'light-mode', label: 'Light Mode', checked: ui.theme.light() }))}
+            ${authUI.settingRow('Custom cursor and caret', 'Turn off to use the system cursor and caret', ui.toggle({ name: 'drawn-pointer', label: 'Custom cursor and caret', checked: ui.cursor.drawn }))}`;
+    },
+
+    applyAppearance(name, value) {
+        if (name === 'light-mode') ui.theme.set(value);
+        else if (name === 'drawn-pointer') ui.cursor.set(value);
     },
 
     userTone(name) {
@@ -76,6 +87,11 @@ const authUI = {
         return { text: `Expires ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`, tone: 'blue' };
     },
 
+    tokenChips(t) {
+        const exp = authUI.fmtExpiry(t.expires);
+        return `${ui.chip(t.prefix, { mono: true })}${ui.chip(exp.text, { tone: exp.tone })}${t.scope === 'read' ? ui.chip('Read only', { icon: 'eye' }) : ''}`;
+    },
+
     renderPasswordPanel() {
         return `<section class="${ui.cls.panel} flex flex-col gap-4 p-5">
             <h2 class="font-display text-[16px] font-medium text-text">Password</h2>
@@ -113,7 +129,7 @@ const authUI = {
                 curEl.value = '';
                 newEl.value = '';
                 confEl.value = '';
-                ui.toast('Password updated; other sessions signed out', { tone: 'green', icon: 'circle-check' });
+                ui.toast('Password updated; other sessions signed out', { kind: 'success' });
             } catch (err) {
                 if (err.status === 403) ui.invalid(curEl, err.message);
                 else ui.invalid(newEl, err.message);
@@ -147,7 +163,7 @@ const authUI = {
                 try {
                     data = await api.post('/api/auth/mfa', {});
                 } catch (err) {
-                    ui.toast(err.message, { tone: 'red', icon: 'circle-alert' });
+                    ui.toast(err.message, { kind: 'error' });
                     return;
                 } finally {
                     ui.cursor.busy(false);
@@ -185,7 +201,7 @@ const authUI = {
                         await api.put('/api/auth/mfa', { secret: data.secret, code });
                         state.me.mfaEnabled = true;
                         m.close();
-                        ui.toast('Two-factor authentication enabled', { tone: 'green', icon: 'shield-check' });
+                        ui.toast('Two-factor authentication enabled', { kind: 'success', icon: 'shield-check' });
                         onChanged();
                     } catch (err) {
                         ui.invalid(codeEl, err.message);
@@ -226,7 +242,7 @@ const authUI = {
                         });
                         state.me.mfaEnabled = false;
                         m.close();
-                        ui.toast('Two-factor authentication removed', { tone: 'neutral', icon: 'shield-off' });
+                        ui.toast('Two-factor authentication removed', { icon: 'shield-off' });
                         onChanged();
                     } catch (err) {
                         ui.invalid(pwEl, err.message);
@@ -259,13 +275,11 @@ const authUI = {
                 return;
             }
             listHost.innerHTML = tokens.map((t) => {
-                const exp = authUI.fmtExpiry(t.expires);
                 return `<li class="group flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-colors hover:bg-surface0/50">
                     <div class="min-w-0 flex-1">
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(t.name)}</span>
-                            ${ui.chip(t.prefix, { mono: true })}
-                            ${ui.chip(exp.text, { tone: exp.tone })}
+                            ${authUI.tokenChips(t)}
                         </div>
                         <p class="mt-0.5 text-xs text-overlay1">Created ${fmtLocalDate(t.created)}</p>
                     </div>
@@ -277,6 +291,7 @@ const authUI = {
 
         root.querySelector('[data-tok-new]')?.addEventListener('click', () => {
             let days = '0';
+            let scope = 'all';
             const m = ui.modal.open({
                 title: 'New agent token',
                 icon: 'key-round',
@@ -288,10 +303,17 @@ const authUI = {
                         { value: '30', label: '30 days' },
                         { value: '90', label: '90 days' },
                     ] }), { group: true })}
+                    ${ui.field('Access', ui.segmented({ name: 'tok-scope', value: 'all', full: true, options: [
+                        { value: 'all', label: 'Read and write', icon: 'pencil' },
+                        { value: 'read', label: 'Read only', icon: 'eye' },
+                    ] }), { group: true })}
                 </form>`,
                 footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Create', { variant: 'primary', type: 'submit', attrs: 'form="tok-form" data-tok-submit' })}`,
             });
-            m.el.addEventListener('ui-change', (e) => { if (e.detail.name === 'tok-days') days = e.detail.value; });
+            m.el.addEventListener('ui-change', (e) => {
+                if (e.detail.name === 'tok-days') days = e.detail.value;
+                else if (e.detail.name === 'tok-scope') scope = e.detail.value;
+            });
             m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
             m.el.addEventListener('input', (e) => { if (e.target.getAttribute('aria-invalid') === 'true') ui.invalid(e.target); });
             m.el.querySelector('#tok-form').addEventListener('submit', async (e) => {
@@ -302,7 +324,7 @@ const authUI = {
                 if (!name) return ui.invalid(nameEl, 'Name the token');
                 authUI.setSubmitBusy(btn, true, 'Create', 'Creating');
                 try {
-                    const created = await api.post('/api/auth/tokens', { name, days: Number(days) });
+                    const created = await api.post('/api/auth/tokens', { name, days: Number(days), scope });
                     m.close();
                     await draw();
                     authUI.openSecretModal({
@@ -330,7 +352,7 @@ const authUI = {
             });
             if (!ok) return;
             await api.del(`/api/auth/tokens/${btn.dataset.tokDel}`);
-            ui.toast('Token revoked', { tone: 'red', icon: 'trash-2' });
+            ui.toast('Token revoked', { icon: 'trash-2' });
             draw();
         });
 
@@ -344,7 +366,7 @@ const authUI = {
                 return authUI.card('Create the admin account', `
                     <form id="setup-form" novalidate class="flex flex-col gap-4">
                         ${ui.field('Setup token', ui.input({ name: 'setup-token', mono: true, placeholder: 'From the server log', attrs: 'autofocus' }))}
-                        ${ui.field('Username', ui.input({ name: 'setup-user', autocomplete: 'username', placeholder: 'owner' }), { hint: 'The admin manages users and settings and has no data of its own.' })}
+                        ${ui.field('Username', ui.input({ name: 'setup-user', mono: true, autocomplete: 'username', placeholder: 'owner' }), { hint: 'The admin manages users and settings and has no data of its own.' })}
                         ${ui.field('Password', ui.input({ name: 'setup-pw', type: 'password', autocomplete: 'new-password' }), { hint: 'At least 12 characters' })}
                         ${ui.field('Confirm password', ui.input({ name: 'setup-pw2', type: 'password', autocomplete: 'new-password' }))}
                         <div class="pt-1">${ui.button('Create admin', { variant: 'primary', type: 'submit', attrs: 'data-setup-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
@@ -387,7 +409,7 @@ const authUI = {
                 return authUI.card('', `
                     <div data-locked-banner class="hidden"></div>
                     <form id="login-form" novalidate class="flex flex-col gap-4">
-                        ${ui.field('Username', ui.input({ name: 'login-user', autocomplete: 'username', attrs: 'autofocus' }))}
+                        ${ui.field('Username', ui.input({ name: 'login-user', mono: true, autocomplete: 'username', attrs: 'autofocus' }))}
                         ${ui.field('Password', ui.input({ name: 'login-pw', type: 'password', autocomplete: 'current-password' }))}
                         <div class="pt-1">${ui.button('Sign in', { variant: 'primary', type: 'submit', attrs: 'data-login-submit' }).replace('class="inline-flex', 'class="w-full inline-flex')}</div>
                     </form>`);
@@ -560,7 +582,7 @@ const authUI = {
                                     ${u.mustChangePassword ? ui.chip('Temp password', { tone: 'yellow', icon: 'key-round' }) : ''}
                                 </div>
                                 <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-overlay1">
-                                    ${u.spaces.length ? u.spaces.map((sp) => ui.chip(sp.name, { tone: sp.kind === 'shared' ? 'mauve' : 'neutral', icon: sp.kind === 'shared' ? 'users' : 'user-round' })).join('') : '<span class="text-peach">No ledger assigned</span>'}
+                                    ${u.spaces.length ? u.spaces.map((sp) => ui.chip(sp.name, { tone: sp.kind === 'shared' ? 'mauve' : 'neutral', icon: sp.perm === 'read' ? 'eye' : sp.kind === 'shared' ? 'users' : 'user-round', tip: sp.perm === 'read' ? 'View only' : '' })).join('') : '<span class="text-peach">No ledger assigned</span>'}
                                     <span class="ml-1 font-mono">${u.sessionCount} session${u.sessionCount === 1 ? '' : 's'} · ${u.tokenCount} token${u.tokenCount === 1 ? '' : 's'}</span>
                                 </div>
                             </div>
@@ -573,18 +595,19 @@ const authUI = {
                     const sharedSpaces = spaces.filter((s) => s.kind === 'shared');
                     let mode = 'personal';
                     let chosenSpace = sharedSpaces[0]?.id || '';
+                    let joinPerm = 'write';
                     const m = ui.modal.open({
                         title: 'New user',
                         icon: 'user-plus',
                         size: 'sm',
                         body: `<form id="adm-new-user" novalidate class="flex flex-col gap-4 pt-1">
-                            ${ui.field('Username', ui.input({ name: 'nu-name', placeholder: 'alex', attrs: 'autofocus' }), { hint: 'Lowercase letters, numbers, ., _, or -' })}
+                            ${ui.field('Username', ui.input({ name: 'nu-name', mono: true, placeholder: 'alex', attrs: 'autofocus' }), { hint: 'Lowercase letters, numbers, ., _, or -' })}
                             ${ui.field('Account', ui.choices({ name: 'nu-mode', value: 'personal', options: [
-                                { value: 'personal', label: 'Personal account', icon: 'user-round', hint: 'Creates a private ledger for this user' },
-                                { value: 'existing', label: 'Join shared account', icon: 'users', hint: sharedSpaces.length ? 'Share an existing household ledger' : 'No shared accounts exist yet', disabled: !sharedSpaces.length },
-                                { value: 'new_shared', label: 'New shared account', icon: 'layers', hint: 'Start a shared ledger with this user' },
+                                { value: 'personal', label: 'Personal account', icon: 'user-round', hint: 'Only a private ledger for this user' },
+                                { value: 'existing', label: 'Join shared account', icon: 'users', hint: sharedSpaces.length ? 'A private ledger, plus an existing household ledger' : 'No shared accounts exist yet', disabled: !sharedSpaces.length },
+                                { value: 'new_shared', label: 'New shared account', icon: 'layers', hint: 'A private ledger, plus a new shared ledger' },
                             ] }), { group: true })}
-                            <div data-nu-existing class="hidden">${sharedSpaces.length ? ui.field('Shared account', ui.select({ name: 'nu-space', value: chosenSpace, options: sharedSpaces.map((s) => ({ value: s.id, label: s.name })) })) : ''}</div>
+                            <div data-nu-existing class="hidden flex-col gap-4">${sharedSpaces.length ? `${ui.field('Shared account', ui.select({ name: 'nu-space', value: chosenSpace, options: sharedSpaces.map((s) => ({ value: s.id, label: s.name })) }))}${ui.field('Access', ui.segmented({ name: 'nu-perm', value: joinPerm, full: true, options: authUI.access }), { group: true })}` : ''}</div>
                             <div data-nu-shared-name class="hidden">${ui.field('Shared account name', ui.input({ name: 'nu-space-name', placeholder: 'Household, Family...' }))}</div>
                         </form>`,
                         footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Create', { variant: 'primary', type: 'submit', attrs: 'form="adm-new-user" data-nu-submit' })}`,
@@ -592,10 +615,14 @@ const authUI = {
                     m.el.addEventListener('ui-change', (e) => {
                         if (e.detail.name === 'nu-mode') {
                             mode = e.detail.value;
-                            m.el.querySelector('[data-nu-existing]').classList.toggle('hidden', mode !== 'existing');
+                            const existing = m.el.querySelector('[data-nu-existing]');
+                            existing.classList.toggle('hidden', mode !== 'existing');
+                            existing.classList.toggle('flex', mode === 'existing');
                             m.el.querySelector('[data-nu-shared-name]').classList.toggle('hidden', mode !== 'new_shared');
                         } else if (e.detail.name === 'nu-space') {
                             chosenSpace = e.detail.value;
+                        } else if (e.detail.name === 'nu-perm') {
+                            joinPerm = e.detail.value;
                         }
                     });
                     m.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) m.close(); });
@@ -617,6 +644,7 @@ const authUI = {
                                 spaceMode: mode,
                                 spaceId: mode === 'existing' ? chosenSpace : '',
                                 spaceName: mode === 'new_shared' ? spNameEl.value.trim() : '',
+                                spacePerm: mode === 'existing' ? joinPerm : '',
                             });
                             m.close();
                             await draw();
@@ -653,12 +681,12 @@ const authUI = {
                             const { ok } = await ui.confirm({ title: `Reset MFA for ${u.username}?`, message: 'The user will be able to sign in with password only and re-enroll later.', confirmLabel: 'Reset MFA', danger: true, icon: 'shield-off' });
                             if (!ok) return;
                             await api.del(`/api/admin/users/${u.id}/mfa`);
-                            ui.toast(`MFA reset for ${u.username}`, { tone: 'green', icon: 'circle-check' });
+                            ui.toast(`MFA reset for ${u.username}`, { kind: 'success' });
                             draw();
                         } },
                         { icon: 'log-out', label: 'Revoke sessions', disabled: u.sessionCount === 0, onSelect: async () => {
                             await api.del(`/api/admin/users/${u.id}/sessions`);
-                            ui.toast(`Revoked sessions for ${u.username}`, { tone: 'green', icon: 'circle-check' });
+                            ui.toast(`Revoked sessions for ${u.username}`, { kind: 'success' });
                             draw();
                         } },
                         '-',
@@ -666,7 +694,7 @@ const authUI = {
                             const { ok } = await ui.confirm({ title: `Delete ${u.username}?`, message: 'Deletes the user, their sessions, tokens, personal ledger, and any shared ledger left with no members.', confirmLabel: 'Delete', danger: true, icon: 'trash-2' });
                             if (!ok) return;
                             await api.del(`/api/admin/users/${u.id}`);
-                            ui.toast(`Deleted ${u.username}`, { tone: 'red', icon: 'trash-2' });
+                            ui.toast(`Deleted ${u.username}`, { icon: 'trash-2' });
                             draw();
                         } },
                     ]);
@@ -683,7 +711,7 @@ const authUI = {
                 return `<div data-scroll="lane" class="-mr-3.5 h-full overflow-y-auto">
                     ${pageHead('Accounts', `<span class="ml-auto">${ui.button('Sign out', { icon: 'log-out', variant: 'ghost', action: 'sign-out', collapse: true })}</span>
                         ${ui.button('New Shared Account', { icon: 'plus', variant: 'primary', action: 'adm-space-add', collapse: true })}`)}
-                    <div data-adm-spaces></div>
+                    <section data-adm-spaces></section>
                 </div>`;
             },
             async mount(el) {
@@ -716,9 +744,12 @@ const authUI = {
                             </header>
                             <section class="flex flex-col gap-2">
                                 <p class="${ui.cls.label}">Members</p>
-                                <div class="flex flex-wrap gap-1.5">
-                                    ${sp.members.map((m) => ui.chip(m.username, { avatar: authUI.userTone(m.username), remove: shared ? 'sp-rm-mem' : '', attrs: `data-sp="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}"` })).join('')}
-                                </div>
+                                ${shared ? `<ul class="flex flex-col gap-1">${sp.members.map((m) => `<li class="flex items-center gap-2">
+                                    ${ui.avatar(m.username, authUI.userTone(m.username), 'size-6 text-xs')}
+                                    <span data-tip="${ui.esc(m.username)}" data-tip-truncate class="min-w-0 flex-1 ${ui.cls.rowText} text-sm text-text">${ui.esc(m.username)}</span>
+                                    ${ui.select({ name: `sp-perm:${sp.id}:${m.id}`, value: m.perm, pill: true, size: 'sm', options: authUI.access })}
+                                    ${ui.iconButton('user-minus', { tip: `Remove ${m.username}`, size: 'sm', variant: 'danger', action: 'sp-rm-mem', attrs: `data-sp="${ui.esc(sp.id)}" data-uid="${ui.esc(m.id)}" data-value="${ui.esc(m.username)}"` })}
+                                </li>`).join('')}</ul>` : `<div class="flex flex-wrap gap-1.5">${sp.members.map((m) => ui.chip(m.username, { avatar: authUI.userTone(m.username) })).join('')}</div>`}
                             </section>
                             ${shared ? `<footer class="mt-auto flex items-center gap-2 pt-1">
                                 ${canAdd ? ui.button('Add member', { icon: 'user-plus', size: 'sm', attrs: `data-sp-add-mem="${ui.esc(sp.id)}"` }) : ''}
@@ -731,7 +762,7 @@ const authUI = {
 
                 ui.on('adm-space-add', () => {
                     if (!users.length) {
-                        ui.toast('Create at least one user first', { tone: 'peach', icon: 'info' });
+                        ui.toast('Create at least one user first', { kind: 'warning' });
                         return;
                     }
                     const selected = new Set();
@@ -762,18 +793,32 @@ const authUI = {
                         const nameEl = e.target.querySelector('[data-name="sp-name"]');
                         if (!nameEl.value.trim()) return ui.invalid(nameEl, 'Name the account');
                         if (!selected.size) {
-                            ui.toast('Select at least one member', { tone: 'peach', icon: 'info' });
+                            ui.toast('Select at least one member', { kind: 'warning' });
                             return;
                         }
                         try {
                             await api.post('/api/admin/spaces', { name: nameEl.value.trim(), memberIds: [...selected] });
                             m.close();
-                            ui.toast('Shared account created', { tone: 'green', icon: 'circle-check' });
+                            ui.toast('Shared account created', { kind: 'success' });
                             draw();
                         } catch (err) {
                             ui.invalid(nameEl, err.message);
                         }
                     });
+                });
+
+                host.addEventListener('ui-change', async (e) => {
+                    const [kind, spaceId, userId] = e.detail.name.split(':');
+                    if (kind !== 'sp-perm') return;
+                    const member = spaces.find((s) => s.id === spaceId)?.members.find((x) => x.id === userId);
+                    if (!member || member.perm === e.detail.value) return;
+                    try {
+                        await api.post(`/api/admin/spaces/${spaceId}/members`, { userId, perm: e.detail.value });
+                        ui.toast('Access updated', { kind: 'success' });
+                    } catch (err) {
+                        ui.toast(err.message, { kind: 'error' });
+                    }
+                    draw();
                 });
 
                 ui.on('sp-rm-mem', async (b) => {
@@ -790,7 +835,7 @@ const authUI = {
                     });
                     if (!ok) return;
                     await api.del(`/api/admin/spaces/${sp.id}/members/${b.dataset.uid}`);
-                    ui.toast(last ? 'Shared account deleted' : 'Member removed', { tone: 'neutral', icon: 'user-minus' });
+                    ui.toast(last ? 'Shared account deleted' : 'Member removed', { icon: 'user-minus' });
                     draw();
                 });
 
@@ -813,7 +858,7 @@ const authUI = {
                             if (!input.value.trim()) return ui.invalid(input, 'Enter a name');
                             await api.put(`/api/admin/spaces/${sp.id}`, { name: input.value.trim() });
                             m.close();
-                            ui.toast('Account renamed', { tone: 'green', icon: 'circle-check' });
+                            ui.toast('Account renamed', { kind: 'success' });
                             draw();
                         });
                         return;
@@ -826,21 +871,27 @@ const authUI = {
                         const available = users.filter((u) => !existing.has(u.id));
                         if (!available.length) return;
                         let chosen = available[0].id;
+                        let perm = 'write';
                         const m = ui.modal.open({
                             title: `Add member to ${sp.name}`,
                             icon: 'user-plus',
                             size: 'sm',
-                            body: `<form id="sp-mem-form" novalidate class="pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}</form>`,
+                            body: `<form id="sp-mem-form" novalidate class="flex flex-col gap-4 pt-1">${ui.field('User', ui.select({ name: 'sp-mem-user', value: chosen, options: available.map((u) => ({ value: u.id, label: u.username })) }))}${ui.field('Access', ui.segmented({ name: 'sp-mem-perm', value: perm, full: true, options: authUI.access }), { group: true })}</form>`,
                             footer: `${ui.button('Cancel', { variant: 'ghost', attrs: 'data-close' })}${ui.button('Add', { variant: 'primary', type: 'submit', attrs: 'form="sp-mem-form"' })}`,
                         });
-                        m.el.addEventListener('ui-change', (ev) => { if (ev.detail.name === 'sp-mem-user') chosen = ev.detail.value; });
+                        m.el.addEventListener('ui-change', (ev) => {
+                            if (ev.detail.name === 'sp-mem-user') chosen = ev.detail.value;
+                            else if (ev.detail.name === 'sp-mem-perm') perm = ev.detail.value;
+                        });
                         m.el.addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) m.close(); });
                         m.el.querySelector('#sp-mem-form').addEventListener('submit', async (ev) => {
                             ev.preventDefault();
-                            await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen });
-                            m.close();
-                            ui.toast('Member added', { tone: 'green', icon: 'circle-check' });
-                            draw();
+                            await submitModal(m, {}, async () => {
+                                await api.post(`/api/admin/spaces/${sp.id}/members`, { userId: chosen, perm });
+                                m.close();
+                                ui.toast('Member added', { kind: 'success' });
+                                draw();
+                            });
                         });
                         return;
                     }
@@ -857,7 +908,7 @@ const authUI = {
                         });
                         if (!ok) return;
                         await api.del(`/api/admin/spaces/${sp.id}`);
-                        ui.toast(`Deleted ${sp.name}`, { tone: 'red', icon: 'trash-2' });
+                        ui.toast(`Deleted ${sp.name}`, { icon: 'trash-2' });
                         draw();
                     }
                 });
@@ -885,14 +936,12 @@ const authUI = {
                         return;
                     }
                     host.innerHTML = `<ul class="flex flex-col gap-1">${tokens.map((t) => {
-                        const exp = authUI.fmtExpiry(t.expires);
                         return `<li class="group flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-colors hover:bg-surface0/50">
                             ${ui.avatar(t.ownerUsername || '?', authUI.userTone(t.ownerUsername), 'size-8 text-xs')}
                             <div class="min-w-0 flex-1">
                                 <div class="flex flex-wrap items-center gap-2">
                                     <span class="${ui.cls.rowText} text-sm font-medium text-text">${ui.esc(t.name)}</span>
-                                    ${ui.chip(t.prefix, { mono: true })}
-                                    ${ui.chip(exp.text, { tone: exp.tone })}
+                                    ${authUI.tokenChips(t)}
                                 </div>
                                 <p class="mt-0.5 text-xs text-overlay1">${ui.esc(t.ownerUsername)} · Created ${fmtLocalDate(t.created)}</p>
                             </div>
@@ -907,7 +956,7 @@ const authUI = {
                     const { ok } = await ui.confirm({ title: `Revoke ${btn.dataset.admTokName}?`, message: 'Revokes this token immediately.', confirmLabel: 'Revoke', danger: true, icon: 'trash-2' });
                     if (!ok) return;
                     await api.del(`/api/admin/tokens/${btn.dataset.admTokDel}`);
-                    ui.toast('Token revoked', { tone: 'red', icon: 'trash-2' });
+                    ui.toast('Token revoked', { icon: 'trash-2' });
                     draw();
                 });
                 await draw();
@@ -969,7 +1018,7 @@ const authUI = {
                             ${authUI.renderMFAPanel(state.me)}
                             <section class="${ui.cls.panel} flex flex-col gap-4 p-5">
                                 <h2 class="font-display text-[16px] font-medium text-text">Appearance</h2>
-                                ${authUI.settingRow('Light Mode', 'Switch between Catppuccin Mocha and Light', ui.toggle({ name: 'adm-light', label: 'Light Mode', checked: ui.theme.light() }))}
+                                ${authUI.appearanceRows()}
                             </section>
                         </div>
                     </div>
@@ -978,9 +1027,7 @@ const authUI = {
             mount(el) {
                 authUI.mountPasswordPanel(el);
                 authUI.mountMFAPanel(el, () => app.refresh());
-                el.addEventListener('ui-change', (e) => {
-                    if (e.detail.name === 'adm-light') ui.theme.set(e.detail.value);
-                });
+                el.addEventListener('ui-change', (e) => authUI.applyAppearance(e.detail.name, e.detail.value));
             },
         },
     },

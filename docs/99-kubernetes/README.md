@@ -1,8 +1,10 @@
 # Kubernetes
 
-These manifests are community supported and not tested against every cluster setup. They run one ExpenseOwl pod as a StatefulSet named `expenseowl`, with its data on the `expenseowl-pvc` claim mounted at `/data`.
+These manifests are community supported and not tested against every cluster setup. They run one ExpenseOwl pod as a StatefulSet named `expenseowl`, with its data on the `expenseowl-pvc` claim. The claim's `config/` folder is mounted at `/config` and its `data/` folder at `/data`.
 
 ## Apply
+
+An existing install moves its files before applying the new StatefulSet, as in [Upgrading from one data directory](../06-data-and-backup.md#upgrading-from-one-data-directory).
 
 Run the commands from the repository root, in this order:
 
@@ -38,7 +40,7 @@ The rest of the first run is the same as any other install. It is covered in [01
 - **Trusted proxies:** The ingress controller's address is not in the default `-trusted-proxies` range, so the Activity log shows the controller's address instead of the client's. To fix it, add `args` to the container with the pod network CIDR. `args` replaces the image's default arguments, so it repeats them:
 
   ```yaml
-  args: ["-config", "/data", "-listen", "0.0.0.0:8080", "-trusted-proxies", "10.42.0.0/16"]
+  args: ["-config", "/config", "-data", "/data", "-listen", "0.0.0.0:8080", "-trusted-proxies", "10.42.0.0/16"]
   ```
 
   Replace `10.42.0.0/16` with your cluster's pod CIDR.

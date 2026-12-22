@@ -24,7 +24,7 @@ WORKDIR /app
 COPY --from=builder /app/expenseowl .
 
 ENV HOME=/data
-VOLUME ["/data"]
+VOLUME ["/config", "/data"]
 EXPOSE 8080
 ENTRYPOINT ["./expenseowl"]
-CMD ["-config", "/data", "-listen", "0.0.0.0:8080"]
+CMD ["-config", "/config", "-data", "/data", "-listen", "0.0.0.0:8080"]

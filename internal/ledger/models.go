@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -39,6 +40,19 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrInvalid  = errors.New("invalid input")
 )
+
+type FieldError struct {
+	Field string
+	Msg   string
+}
+
+func (e *FieldError) Error() string { return ErrInvalid.Error() + ": " + e.Msg }
+
+func (e *FieldError) Unwrap() error { return ErrInvalid }
+
+func fieldErr(field, format string, args ...any) error {
+	return &FieldError{Field: field, Msg: fmt.Sprintf(format, args...)}
+}
 
 type Config struct {
 	DefaultCurrency string          `json:"defaultCurrency"`
@@ -102,17 +116,17 @@ type Currency struct {
 }
 
 type TransactionQuery struct {
-	StartDate   string
-	EndDate     string
-	Currency    string
-	Type        string
-	Category    string
-	Tag         string
-	UserID      string
-	Search      string
-	SortBy      string
-	SortDir     string
-	TZOffsetMin int
+	StartDate string
+	EndDate   string
+	Currency  string
+	Type      string
+	Category  string
+	Tag       string
+	UserID    string
+	Search    string
+	SortBy    string
+	SortDir   string
+	Loc       *time.Location
 }
 
 type TransactionListResult struct {
@@ -134,13 +148,13 @@ type CycleInfo struct {
 }
 
 type AnalysisQuery struct {
-	Period      string
-	StartDate   string
-	EndDate     string
-	Currency    string
-	Category    string
-	Today       string
-	TZOffsetMin int
+	Period    string
+	StartDate string
+	EndDate   string
+	Currency  string
+	Category  string
+	Today     string
+	Loc       *time.Location
 }
 
 type AnalysisSummary struct {
@@ -169,19 +183,24 @@ type CategoryBreakdown struct {
 	Percent  float64 `json:"percent"`
 }
 
-type ConsistentItem struct {
-	Name       string  `json:"name"`
-	Category   string  `json:"category"`
-	Total      float64 `json:"total"`
-	AvgMonthly float64 `json:"avgMonthly"`
-	Months     int     `json:"months"`
-	Count      int     `json:"count"`
-	Recurring  bool    `json:"recurring"`
+type RegularItem struct {
+	Name      string  `json:"name"`
+	Category  string  `json:"category"`
+	Monthly   float64 `json:"monthly"`
+	Cycles    int     `json:"cycles"`
+	Window    int     `json:"window"`
+	Recurring bool    `json:"recurring"`
+}
+
+type UnusualItem struct {
+	Transaction Transaction `json:"transaction"`
+	Typical     float64     `json:"typical"`
+	Ratio       float64     `json:"ratio"`
 }
 
 type AnalysisInsights struct {
-	LargestExpenses []Transaction    `json:"largestExpenses"`
-	ConsistentItems []ConsistentItem `json:"consistentItems"`
+	Regular []RegularItem `json:"regular"`
+	Unusual []UnusualItem `json:"unusual"`
 }
 
 type Carry struct {
@@ -204,7 +223,6 @@ type AnalysisResult struct {
 	Series              []SeriesPoint       `json:"series"`
 	Categories          []CategoryBreakdown `json:"categories"`
 	Insights            AnalysisInsights    `json:"insights"`
-	Recent              []Transaction       `json:"recent"`
 }
 
 type BulkPatch struct {

@@ -116,8 +116,12 @@ const ui = {
 
     chip(text, { tone = 'neutral', icon, mono = false, tip = '', remove, action, attrs = '', avatar } = {}) {
         const lead = avatar ? ui.avatar(text, avatar, 'size-6 text-xs') : icon ? `<i data-icon="${icon}" class="size-3 shrink-0"></i>` : '';
-        const inner = `${lead}<span class="truncate">${ui.esc(text)}</span>${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100" ${attrs}><i data-icon="x" class="size-3"></i></button>` : ''}`;
+        const label = action && remove
+            ? `<button type="button" data-action="${action}" data-value="${ui.esc(text)}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="truncate rounded-full transition-opacity hover:opacity-85 ${ui.cls.focus}">${ui.esc(text)}</button>`
+            : `<span class="truncate">${ui.esc(text)}</span>`;
+        const inner = `${lead}${label}${remove ? `<button type="button" aria-label="Remove ${ui.esc(text)}" data-action="${remove}" data-value="${ui.esc(text)}" class="-my-0.5 grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/15 hover:opacity-100" ${attrs}><i data-icon="x" class="size-3"></i></button>` : ''}`;
         const cls = `inline-flex max-w-full items-center gap-1.5 rounded-full select-none ${remove ? 'pr-1' : 'pr-2.5'} ${avatar ? 'pl-1' : 'pl-2.5'} py-1 text-xs font-medium ${ui.tone.chip(tone)} ${mono ? 'font-mono' : ''}`;
+        if (action && remove) return `<span class="${cls}">${inner}</span>`;
         if (action) {
             return `<button type="button" data-action="${action}" ${tip ? `data-tip="${ui.esc(tip)}"` : ''} class="${cls} transition-opacity hover:opacity-85 ${ui.cls.focus}" ${attrs}>${inner}</button>`;
         }
@@ -159,7 +163,7 @@ const ui = {
     },
 
     input({ name, value = '', placeholder = '', type = 'text', icon, mono = false, autocomplete = 'off', attrs = '' }) {
-        const base = `<input type="${type}" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="false" autocomplete="${autocomplete}" class="${ui.cls.input} ${icon ? 'pl-10' : ''} ${type === 'password' ? 'pr-12' : ''} ${mono ? 'font-mono' : ''}" ${attrs}>`;
+        const base = `<input type="${type}" name="${ui.esc(name)}" data-name="${ui.esc(name)}" value="${ui.esc(value)}" placeholder="${ui.esc(placeholder)}" spellcheck="${!mono}" autocomplete="${autocomplete}" class="${ui.cls.input} ${icon ? 'pl-10' : ''} ${type === 'password' ? 'pr-12' : ''} ${mono ? 'font-mono' : ''}" ${attrs}>`;
         if (!icon && type !== 'password') return base;
         return `<span class="relative flex">${icon ? `<i data-icon="${icon}" class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-overlay1"></i>` : ''}${base}${type === 'password' ? `<span class="absolute inset-y-0 right-1 flex items-center">${ui.iconButton('eye', { tip: 'Show', size: 'sm', variant: 'inset', attrs: 'data-ui="reveal"' })}</span>` : ''}</span>`;
     },
@@ -178,7 +182,7 @@ const ui = {
 
     textarea({ name, value = '', placeholder = '', rows = 3, mono = false }) {
         return `<span class="relative flex min-w-0">
-            <textarea name="${ui.esc(name)}" data-name="${ui.esc(name)}" data-scroll rows="${rows}" spellcheck="false" placeholder="${ui.esc(placeholder)}" class="${ui.cls.input} min-h-20 resize-none pr-6 leading-relaxed ${mono ? 'font-mono' : ''}">${ui.esc(value)}</textarea>
+            <textarea name="${ui.esc(name)}" data-name="${ui.esc(name)}" data-scroll rows="${rows}" spellcheck="${!mono}" placeholder="${ui.esc(placeholder)}" class="${ui.cls.input} min-h-20 resize-none pr-6 leading-relaxed ${mono ? 'font-mono' : ''}">${ui.esc(value)}</textarea>
             <span data-ui="grip" aria-hidden="true" class="absolute right-0.5 bottom-0.5 flex size-6 cursor-ns-resize touch-none items-center justify-center text-overlay0 transition-colors hover:text-overlay2"><svg viewBox="0 0 12 12" class="size-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10.5 1.5 1.5 10.5M10.5 6.5l-4 4"/></svg></span>
         </span>`;
     },
@@ -529,8 +533,8 @@ const ui = {
         const keep = host.hasAttribute('data-multiple') ? ok : ok.slice(0, 1);
         const rejected = files.filter((f) => !ok.includes(f)).map((f) => f.name);
         const extra = ok.filter((f) => !keep.includes(f)).map((f) => f.name);
-        if (rejected.length) ui.toast(`Skipped ${rejected.join(', ')}. Accepts ${host.dataset.accept.split(',').join(', ')}`, { tone: 'peach', icon: 'file-x' });
-        if (extra.length) ui.toast(`Skipped ${extra.join(', ')}. One file at a time`, { tone: 'peach', icon: 'file-x' });
+        if (rejected.length) ui.toast(`Skipped ${rejected.join(', ')}. Accepts ${host.dataset.accept.split(',').join(', ')}`, { kind: 'warning', icon: 'file-x' });
+        if (extra.length) ui.toast(`Skipped ${extra.join(', ')}. One file at a time`, { kind: 'warning', icon: 'file-x' });
         if (keep.length) ui.emit(host, keep);
     },
 
@@ -611,6 +615,7 @@ const ui = {
             if (e.key === 'Escape') {
                 ui.tooltip.hide();
                 if (ui.popover.close()) return;
+                if (ui.toasts.open) return ui.toasts.setOpen(false);
                 const top = ui.modal.stack.at(-1);
                 if (top && top.dismissible) top.close();
                 return;
@@ -760,6 +765,7 @@ const ui = {
         timer: null,
         warmUntil: 0,
         target: null,
+        watch: null,
         pointer: { x: 0, y: 0 },
 
         init() {
@@ -783,7 +789,10 @@ const ui = {
             });
             document.addEventListener('focusout', () => ui.tooltip.hide());
             document.addEventListener('pointerdown', () => ui.tooltip.hide(), true);
-            document.addEventListener('scroll', () => ui.tooltip.hide(), true);
+            document.addEventListener('scroll', (e) => {
+                const t = ui.tooltip.target;
+                if (t && (e.target === document || e.target.contains(t))) ui.tooltip.hide();
+            }, { capture: true, passive: true });
         },
 
         schedule(t) {
@@ -795,10 +804,11 @@ const ui = {
 
         show(t, atPointer) {
             clearTimeout(ui.tooltip.timer);
+            ui.tooltip.watch?.disconnect();
             if (ui.tooltip.el) ui.tooltip.el.remove();
             if (ui.popover.current || !t.dataset.tip) return;
             if (t.hasAttribute('data-tip-collapse') && t.querySelector('[data-label]')?.checkVisibility()) return;
-            if (t.hasAttribute('data-tip-truncate') && t.scrollWidth <= t.clientWidth) return;
+            if (t.hasAttribute('data-tip-truncate') && t.scrollWidth <= t.clientWidth && t.scrollHeight <= t.clientHeight) return;
             ui.tooltip.target = t;
             const el = document.createElement('div');
             el.setAttribute('role', 'tooltip');
@@ -808,7 +818,7 @@ const ui = {
             ui.tooltip.el = el;
             const r = t.getBoundingClientRect();
             const p = { ...ui.tooltip.pointer };
-            requestAnimationFrame(() => {
+            const place = () => {
                 if (atPointer) {
                     const w = el.offsetWidth;
                     const h = el.offsetHeight;
@@ -831,11 +841,19 @@ const ui = {
                 }
                 el.style.left = `${Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8))}px`;
                 el.style.top = `${Math.max(8, top)}px`;
+            };
+            requestAnimationFrame(place);
+            ui.tooltip.watch = new MutationObserver(() => {
+                if (!t.dataset.tip) return ui.tooltip.hide();
+                el.textContent = t.dataset.tip;
+                place();
             });
+            ui.tooltip.watch.observe(t, { attributes: true, attributeFilter: ['data-tip'] });
         },
 
         hide() {
             clearTimeout(ui.tooltip.timer);
+            ui.tooltip.watch?.disconnect();
             if (ui.tooltip.el) {
                 ui.tooltip.el.remove();
                 ui.tooltip.el = null;
@@ -847,6 +865,29 @@ const ui = {
 
     modal: {
         stack: [],
+        shut: [],
+
+        push(entry) {
+            entry.opener = document.activeElement;
+            ui.modal.stack.push(entry);
+            ui.modal.shield();
+        },
+
+        drop(entry, onClose) {
+            ui.modal.stack.splice(ui.modal.stack.indexOf(entry), 1);
+            ui.modal.shield();
+            onClose?.();
+            entry.opener?.focus?.({ preventScroll: true });
+            document.dispatchEvent(new Event('ui-overlay-close'));
+        },
+
+        shield() {
+            ui.modal.shut.forEach((s) => { s.inert = false; });
+            ui.modal.shut = [];
+            for (let n = ui.modal.stack.at(-1)?.el; n && n !== document.body; n = n.parentElement) {
+                for (const s of n.parentElement.children) if (s !== n && s.id !== 'toasts' && !s.inert) ui.modal.shut.push(Object.assign(s, { inert: true }));
+            }
+        },
 
         open({ title, icon, tone = 'mauve', subtitle = '', body = '', footer = '', size = 'md', dismissible = true, onClose }) {
             ui.tooltip.hide();
@@ -871,11 +912,10 @@ const ui = {
                     if (!root.isConnected) return;
                     ui.popover.close();
                     root.remove();
-                    ui.modal.stack.splice(ui.modal.stack.indexOf(entry), 1);
-                    onClose?.();
+                    ui.modal.drop(entry, onClose);
                 },
             };
-            ui.modal.stack.push(entry);
+            ui.modal.push(entry);
             root.addEventListener('pointerdown', (e) => {
                 if (e.target === root && dismissible) entry.close();
             });
@@ -886,27 +926,187 @@ const ui = {
         },
     },
 
-    toast(message, { tone = 'neutral', icon = 'info', timeout = 3500, action } = {}) {
-        let host = document.getElementById('toasts');
-        if (!host) {
-            host = document.createElement('div');
+    toasts: {
+        host: null,
+        list: null,
+        items: [],
+        open: false,
+        held: new Set(),
+        kinds: {
+            info: { tile: 'bg-surface1 text-text', ring: 'ring-1 ring-surface1', icon: 'info', timeout: 3500 },
+            success: { tile: 'bg-green/15 text-green', ring: 'ring-1 ring-green/50', icon: 'circle-check', timeout: 3500 },
+            warning: { tile: 'bg-peach/15 text-peach', ring: 'ring-1 ring-peach/50', icon: 'triangle-alert', timeout: 5000 },
+            error: { tile: 'bg-red/15 text-red', ring: 'ring-1 ring-red/50', icon: 'circle-alert', timeout: 6000 },
+            fatal: { tile: 'bg-red/15 text-red', ring: 'ring-2 ring-red', icon: 'octagon-alert', timeout: 0 },
+            action: { tile: 'bg-yellow/15 text-yellow', ring: 'ring-1 ring-yellow/50', icon: 'bell-ring', timeout: 0 },
+        },
+
+        init() {
+            const T = ui.toasts;
+            const host = document.createElement('section');
             host.id = 'toasts';
-            host.className = 'pointer-events-none fixed inset-x-3 bottom-3 z-[80] flex flex-col items-center gap-2 md:inset-x-auto md:right-5 md:bottom-5 md:items-end';
+            host.hidden = true;
+            host.setAttribute('aria-label', 'Notifications');
+            host.className = 'group/toasts pointer-events-none fixed inset-x-3 bottom-3 z-[80] flex flex-col md:inset-x-auto md:right-5 md:bottom-5 md:w-[28rem] data-[open]:pointer-events-auto';
+            host.innerHTML = `
+                <header class="mb-2 hidden items-center gap-2 group-data-[many]/toasts:group-data-[open]/toasts:flex"><span data-toast-count class="rounded-full bg-surface0 px-3 py-1.5 text-xs font-medium text-subtext0 ring-1 ring-surface1"></span><span class="ml-auto">${ui.button('Clear all', { size: 'sm', attrs: 'data-toast-clear' })}</span></header>
+                <div class="relative">
+                    <button type="button" data-toast-more class="pointer-events-auto absolute -top-2 -left-2 z-[100] hidden h-5 min-w-5 items-center justify-center rounded-full bg-surface1 px-1.5 font-mono text-[11px] text-text tabular-nums ring-2 ring-crust group-data-[many]/toasts:flex group-data-[open]/toasts:hidden! ${ui.cls.focus}"></button>
+                    <ol data-toast-list data-scroll class="relative transition-[height] duration-200 group-data-[open]/toasts:pointer-events-auto group-data-[open]/toasts:-m-0.5 group-data-[open]/toasts:flex group-data-[open]/toasts:max-h-[min(70dvh,40rem)] group-data-[open]/toasts:flex-col group-data-[open]/toasts:gap-2 group-data-[open]/toasts:overflow-y-auto group-data-[open]/toasts:p-0.5"></ol>
+                </div>`;
             ui.layer().appendChild(host);
+            T.host = host;
+            T.list = host.querySelector('[data-toast-list]');
+            host.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { T.held.add('hover'); T.setOpen(true); } });
+            host.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { T.held.delete('hover'); T.setOpen(false); } });
+            host.addEventListener('focusin', () => { T.held.add('focus'); T.setOpen(true); });
+            host.addEventListener('focusout', (e) => {
+                if (host.contains(e.relatedTarget)) return;
+                T.held.delete('focus');
+                T.setOpen(false);
+            });
+            host.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse' && !e.target.closest('button')) T.setOpen(!T.open); });
+            host.addEventListener('click', (e) => {
+                if (e.target.closest('[data-toast-clear]')) T.clear();
+                else if (e.target.closest('[data-toast-more]')) T.setOpen(true);
+            });
+            document.addEventListener('pointerdown', (e) => { if (T.open && !host.contains(e.target)) T.setOpen(false); }, true);
+            document.addEventListener('visibilitychange', () => T.resume());
+        },
+
+        paused: () => ui.toasts.held.size > 0 || ui.toasts.open || document.hidden,
+
+        resume() {
+            ui.toasts.items.forEach((t) => t.wait());
+        },
+
+        setOpen(on) {
+            const T = ui.toasts;
+            on = on && T.items.length > 1;
+            if (T.open === on) return;
+            T.open = on;
+            T.host.toggleAttribute('data-open', on);
+            T.layout();
+            T.resume();
+            if (on) T.list.scrollTop = T.list.scrollHeight;
+            if (on && document.activeElement === T.host.querySelector('[data-toast-more]')) T.items[0].li.querySelector('button').focus();
+        },
+
+        clear() {
+            ui.toasts.dismiss(ui.toasts.items);
+        },
+
+        dismiss(entries) {
+            const T = ui.toasts;
+            const leaving = entries.filter((t) => T.items.includes(t));
+            if (!leaving.length) return;
+            const heights = T.open ? leaving.map((t) => t.li.offsetHeight) : [];
+            const focused = leaving.some((t) => t.li.contains(document.activeElement));
+            T.items = T.items.filter((t) => !leaving.includes(t));
+            if (focused) T.items[0]?.li.querySelector('button').focus();
+            leaving.forEach((t, i) => {
+                clearTimeout(t.timer);
+                t.li.style.pointerEvents = 'none';
+                if (T.open) Object.assign(t.li.style, { height: `${heights[i]}px`, overflow: 'hidden' });
+            });
+            if (T.open) T.list.getBoundingClientRect();
+            leaving.forEach((t) => {
+                Object.assign(t.li.style, T.open
+                    ? { height: '0px', opacity: '0', [t.li.nextElementSibling ? 'marginBottom' : 'marginTop']: '-8px' }
+                    : { opacity: '0', transform: 'translateY(12px)' });
+            });
+            setTimeout(() => {
+                leaving.forEach((t) => t.li.remove());
+                if (!T.items.length) T.host.hidden = true;
+            }, 200);
+            if (!T.items.length) T.setOpen(false);
+            T.layout();
+        },
+
+        layout() {
+            const T = ui.toasts;
+            const n = T.items.length;
+            T.host.toggleAttribute('data-many', n > 1);
+            T.host.querySelector('[data-toast-count]').textContent = `${n} notifications`;
+            const more = T.host.querySelector('[data-toast-more]');
+            more.textContent = `+${n - 1}`;
+            more.setAttribute('aria-label', `Show ${n - 1} more`);
+            const h = T.items[0]?.li.firstElementChild.offsetHeight || 0;
+            T.items.forEach((t, i) => {
+                const d = Math.min(i, 2);
+                t.li.toggleAttribute('data-behind', !T.open && i > 0);
+                Object.assign(t.li.style, T.open ? { position: '', inset: '', transform: '', opacity: '', height: '', zIndex: '' } : {
+                    position: 'absolute',
+                    inset: 'auto 0 0 0',
+                    transform: d ? `translateY(${-10 * d}px) scale(${1 - 0.05 * d})` : '',
+                    opacity: i > 2 ? '0' : '1',
+                    height: i ? `${h}px` : '',
+                    zIndex: String(n - i),
+                });
+            });
+            T.list.style.height = T.open ? '' : `${h}px`;
+        },
+    },
+
+    toast(message, { kind = 'info', icon, action, timeout } = {}) {
+        const T = ui.toasts;
+        if (!T.host) T.init();
+        const same = T.items.find((t) => t.kind === kind && t.message === message);
+        if (same) {
+            same.bump();
+            return same;
         }
-        const el = document.createElement('div');
-        el.className = `pointer-events-auto flex max-w-md items-center gap-3 rounded-full bg-surface0 py-2 pl-4 ${action ? 'pr-2' : 'pr-5'} min-h-11 text-sm text-text [animation:toast-in_.18s_ease-out]`;
-        el.innerHTML = `<i data-icon="${icon}" class="size-4 shrink-0 ${ui.tone.text(tone)}"></i><span class="min-w-0">${ui.esc(message)}</span>${action ? `<button type="button" class="ml-1 h-7 shrink-0 rounded-full px-3 text-xs font-medium text-mauve transition-colors hover:bg-surface1">${ui.esc(action.label)}</button>` : ''}`;
-        host.appendChild(el);
-        ui.icons(el);
-        const dismiss = () => {
-            el.style.transition = 'opacity .25s, transform .25s';
-            el.style.opacity = '0';
-            el.style.transform = 'translateY(8px)';
-            setTimeout(() => el.remove(), 260);
+        const k = T.kinds[kind];
+        const wait = timeout ?? k.timeout;
+        const closable = !wait || kind === 'error';
+        const li = document.createElement('li');
+        li.className = 'group/t pointer-events-auto origin-top transition-[transform,opacity,height,margin] duration-200 ease-out';
+        li.innerHTML = `<div class="flex min-h-12 items-center gap-3 overflow-hidden rounded-2xl bg-surface0 p-2 text-sm text-text ${k.ring} [animation:toast-in_.18s_ease-out]">
+            <span class="grid size-8 shrink-0 place-items-center rounded-xl transition-opacity group-data-[behind]/t:opacity-0 ${k.tile}"><i data-icon="${icon || k.icon}" class="size-4"></i></span>
+            <span data-tip="${ui.esc(message)}" data-tip-truncate class="line-clamp-2 min-w-0 flex-1 transition-opacity group-data-[behind]/t:opacity-0">${ui.esc(message)}</span>
+            <span data-toast-times hidden class="shrink-0 font-mono text-xs text-overlay1 tabular-nums"></span>
+            <span class="flex shrink-0 items-center gap-1 transition-opacity group-data-[behind]/t:opacity-0">
+                ${action ? `<button type="button" data-toast-action class="h-8 rounded-full px-3 text-xs font-medium text-mauve transition-colors hover:bg-surface1 ${ui.cls.focus}">${ui.esc(action.label)}</button>` : ''}
+                <span class="${closable ? '' : 'hidden group-data-[open]/toasts:inline-flex'}">${ui.iconButton('x', { tip: 'Dismiss', size: 'sm', variant: 'inset', attrs: 'data-toast-close' })}</span>
+            </span>
+        </div>`;
+        const entry = {
+            kind,
+            message,
+            li,
+            count: 1,
+            timer: 0,
+            wait() {
+                clearTimeout(entry.timer);
+                if (wait && !T.paused()) entry.timer = setTimeout(entry.close, wait);
+            },
+            bump() {
+                entry.count += 1;
+                const times = li.querySelector('[data-toast-times]');
+                times.textContent = `\u00d7${entry.count}`;
+                times.hidden = false;
+                T.items.splice(T.items.indexOf(entry), 1);
+                T.items.unshift(entry);
+                T.list.append(li);
+                T.layout();
+                entry.wait();
+            },
+            close() {
+                T.dismiss([entry]);
+            },
         };
-        el.querySelector('button')?.addEventListener('click', () => { action.onClick?.(); dismiss(); });
-        setTimeout(dismiss, timeout);
+        li.querySelector('[data-toast-action]')?.addEventListener('click', () => {
+            entry.close();
+            action.onClick?.();
+        });
+        li.querySelector('[data-toast-close]').addEventListener('click', () => entry.close());
+        T.host.hidden = false;
+        T.items.unshift(entry);
+        T.list.append(li);
+        ui.icons(li);
+        T.layout();
+        entry.wait();
+        return entry;
     },
 
     async copy(text, button) {
@@ -1127,9 +1327,14 @@ const ui = {
             if (root.matches?.(sel)) fn(root);
             root.querySelectorAll?.(sel).forEach(fn);
         });
+        const release = (el) => (typeof el._scrollbar === 'function' ? el._scrollbar() : ui.scrollSeen.unobserve(el));
+        const detach = (root) => [root, ...root.querySelectorAll('[data-scroll]')].forEach((n) => n.matches('[data-scroll]') && release(n));
         attach(document.body);
         new MutationObserver((records) => {
-            for (const r of records) r.addedNodes.forEach((n) => n.nodeType === 1 && n.isConnected && attach(n));
+            for (const r of records) {
+                r.addedNodes.forEach((n) => n.nodeType === 1 && n.isConnected && attach(n));
+                r.removedNodes.forEach((n) => n.nodeType === 1 && !n.isConnected && detach(n));
+            }
         }).observe(document.body, { childList: true, subtree: true });
     },
 
@@ -1253,22 +1458,42 @@ const ui = {
             clearTimeout(hideTimer);
             hideTimer = setTimeout(hide, 900);
         };
+        let queued = 0;
+        const queue = () => {
+            queued ||= requestAnimationFrame(() => {
+                queued = 0;
+                place();
+            });
+        };
         let touched = 0;
         const touch = () => { touched = performance.now(); };
-        el.addEventListener('wheel', touch, { passive: true });
-        el.addEventListener('touchmove', touch, { passive: true });
-        el.addEventListener('touchend', touch, { passive: true });
-        el.addEventListener('keydown', touch);
-        el.addEventListener('scroll', () => (dragging || performance.now() - Math.max(touched, ui.keyedAt) < 1000 ? show() : place()), { passive: true });
-        el.addEventListener('pointerenter', show);
+        const off = new AbortController();
+        const quiet = { passive: true, signal: off.signal };
+        el.addEventListener('wheel', touch, quiet);
+        el.addEventListener('touchmove', touch, quiet);
+        el.addEventListener('touchend', touch, quiet);
+        el.addEventListener('keydown', touch, quiet);
+        el.addEventListener('scroll', () => (dragging || performance.now() - Math.max(touched, ui.keyedAt) < 1000 ? show() : queue()), quiet);
+        el.addEventListener('pointerenter', show, quiet);
         el.addEventListener('pointermove', (e) => {
             const r = el.getBoundingClientRect();
             if (r.right - e.clientX < 16 || r.bottom - e.clientY < 16) show();
-        });
+        }, quiet);
         const resized = new ResizeObserver(() => place());
         resized.observe(el);
         if (cue) resized.observe(host);
-        new MutationObserver(() => place()).observe(el, { childList: true, subtree: true });
+        const mutated = new MutationObserver(queue);
+        mutated.observe(el, { childList: true, subtree: true });
+        el._scrollbar = () => {
+            off.abort();
+            resized.disconnect();
+            mutated.disconnect();
+            cancelAnimationFrame(queued);
+            clearTimeout(hideTimer);
+            ty.remove();
+            tx.remove();
+            delete el._scrollbar;
+        };
 
         const drag = (t, vertical) => {
             t.addEventListener('pointerdown', (e) => {
@@ -1341,6 +1566,7 @@ Object.assign(ui, {
         held: null,
         selecting: false,
         prose: null,
+        hit: { x: NaN, y: NaN },
         lineHeight: 20,
         pressed: false,
         glideUntil: 0,
@@ -1352,6 +1578,8 @@ Object.assign(ui, {
         fontSize: 14,
         last: 0,
         frame: 0,
+        masked: false,
+        drawn: (() => { try { return localStorage.getItem('expenseowl.pointer') !== 'native'; } catch { return true; } })(),
         fine: matchMedia('(pointer: fine) and (hover: hover)'),
         calm: matchMedia('(prefers-reduced-motion: reduce)'),
         hiddenCls: ['cursor-none!', '[&_*]:cursor-none!'],
@@ -1371,8 +1599,8 @@ Object.assign(ui, {
                 <span data-shape class="absolute top-0 left-0 block -translate-x-1/2 -translate-y-1/2 bg-text ring-[1.5px] ring-crust transition-[background-color,border-color,border-width,box-shadow] duration-200 group-data-[state=point]:border-2 group-data-[state=point]:border-text group-data-[state=point]:bg-text/10 group-data-[state=snap]:bg-text/15 group-data-[state=snap]:ring-text/40 group-data-[state=grab]:bg-text/25 group-data-[state=grab]:group-data-[pressed=true]:bg-text/45 group-data-[state=text]:ring-1 group-data-[state=disabled]:border-2 group-data-[state=disabled]:border-overlay1 group-data-[state=disabled]:bg-crust/60 group-data-[state=busy]:border-2 group-data-[state=busy]:border-text/25 group-data-[state=busy]:bg-crust/60"></span>
                 <span data-pin class="absolute top-0 left-0 size-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-text ring-1 ring-crust opacity-0 transition-opacity duration-200 group-data-[state=snap]:opacity-100 group-data-[state=grab]:opacity-100"></span>
                 <span class="absolute top-0 left-0 h-[2px] w-[14px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded-full bg-overlay1 opacity-0 transition-opacity duration-200 group-data-[state=disabled]:opacity-100"></span>
-                <span class="absolute top-0 left-0 size-6 -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity duration-200 group-data-[state=busy]:opacity-100"><span class="block size-full animate-spin rounded-full border-2 border-transparent border-t-mauve"></span></span>
-                <span data-badge class="absolute top-0 left-0"><span class="absolute top-2 left-2 grid size-4 scale-50 place-items-center rounded-full bg-crust opacity-0 ring-1 ring-surface1 transition duration-200 group-data-[badge=progress]:scale-100 group-data-[badge=progress]:opacity-100 group-data-[badge=external]:scale-100 group-data-[badge=external]:opacity-100 group-data-[state=busy]:opacity-0!"><span class="absolute size-2.5 animate-spin rounded-full border-[1.5px] border-mauve/25 border-t-mauve opacity-0 group-data-[badge=progress]:opacity-100"></span><svg viewBox="0 0 16 16" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute size-2.5 stroke-text opacity-0 group-data-[badge=external]:opacity-100"><path d="M5 11 11 5M6 5h5v5"/></svg></span></span>`;
+                <span class="absolute top-0 left-0 size-6 -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity duration-200 group-data-[state=busy]:opacity-100"><span class="block size-full group-data-[on=true]:group-data-[state=busy]:animate-spin rounded-full border-2 border-transparent border-t-mauve"></span></span>
+                <span data-badge class="absolute top-0 left-0"><span class="absolute top-2 left-2 grid size-4 scale-50 place-items-center rounded-full bg-crust opacity-0 ring-1 ring-surface1 transition duration-200 group-data-[badge=progress]:scale-100 group-data-[badge=progress]:opacity-100 group-data-[badge=external]:scale-100 group-data-[badge=external]:opacity-100 group-data-[state=busy]:opacity-0!"><span class="absolute size-2.5 group-data-[on=true]:group-data-[badge=progress]:animate-spin rounded-full border-[1.5px] border-mauve/25 border-t-mauve opacity-0 group-data-[badge=progress]:opacity-100"></span><svg viewBox="0 0 16 16" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute size-2.5 stroke-text opacity-0 group-data-[badge=external]:opacity-100"><path d="M5 11 11 5M6 5h5v5"/></svg></span></span>`;
             ui.layer().appendChild(el);
             ui.cursor.el = el;
             ui.cursor.shape = el.querySelector('[data-shape]');
@@ -1381,7 +1609,8 @@ Object.assign(ui, {
 
             document.addEventListener('pointermove', (e) => {
                 const c = ui.cursor;
-                if (e.pointerType !== 'mouse') return c.show(false);
+                if (e.pointerType !== 'mouse' || !c.drawn || !document.hasFocus()) return c.show(false);
+                c.mask(true);
                 const moved = e.clientX !== c.x || e.clientY !== c.y;
                 c.x = e.clientX;
                 c.y = e.clientY;
@@ -1399,13 +1628,13 @@ Object.assign(ui, {
                 c.request();
             }, { passive: true });
             document.addEventListener('pointerover', (e) => {
-                if (e.pointerType === 'mouse') ui.cursor.resolve(e.target);
+                if (e.pointerType === 'mouse' && ui.cursor.drawn) ui.cursor.resolve(e.target);
             });
             document.addEventListener('pointerout', (e) => {
-                if (!e.relatedTarget) ui.cursor.show(false);
+                if (!e.relatedTarget) ui.cursor.leave();
             });
             document.addEventListener('pointerdown', (e) => {
-                if (e.pointerType !== 'mouse') return;
+                if (e.pointerType !== 'mouse' || !ui.cursor.drawn) return;
                 ui.cursor.settle(e.target);
                 ui.cursor.pressed = true;
                 ui.cursor.el.dataset.pressed = 'true';
@@ -1424,20 +1653,17 @@ Object.assign(ui, {
             document.addEventListener('pointercancel', release, true);
             document.addEventListener('scroll', (e) => ui.cursor.scrolled(e.target), { capture: true, passive: true });
             document.addEventListener('keydown', (e) => {
+                if (!ui.cursor.on) return;
                 const typing = e.target.matches?.(TEXT_FIELD);
                 if (typing && !e.metaKey && !e.ctrlKey && e.key.length === 1) ui.cursor.show(false);
                 else if (e.key === 'Tab' || (!typing && ui.caret.moves.has(e.key))) ui.cursor.show(false);
             }, true);
             document.addEventListener('fullscreenchange', () => ui.layer().appendChild(el));
-            window.addEventListener('blur', () => ui.cursor.show(false));
+            window.addEventListener('blur', () => ui.cursor.leave());
             window.addEventListener('resize', () => ui.cursor.resolveAt());
-            const fit = () => {
-                const live = ui.cursor.fine.matches;
-                ui.cursor.hiddenCls.forEach((k) => document.body.classList.toggle(k, live));
-                if (!live) ui.cursor.show(false);
-            };
-            fit();
-            ui.cursor.fine.addEventListener('change', fit);
+            ui.cursor.fine.addEventListener('change', () => {
+                if (!ui.cursor.fine.matches) ui.cursor.leave();
+            });
         },
 
         show(on) {
@@ -1448,9 +1674,31 @@ Object.assign(ui, {
             c.el.dataset.on = String(on);
         },
 
+        mask(on) {
+            const c = ui.cursor;
+            on = on && c.fine.matches;
+            if (on === c.masked) return;
+            c.masked = on;
+            c.hiddenCls.forEach((k) => document.body.classList.toggle(k, on));
+        },
+
+        leave() {
+            ui.cursor.show(false);
+            ui.cursor.mask(false);
+        },
+
+        set(drawn) {
+            const c = ui.cursor;
+            c.drawn = drawn;
+            try { localStorage.setItem('expenseowl.pointer', drawn ? 'drawn' : 'native'); } catch {}
+            if (!drawn) c.leave();
+            ui.caret.attach(document.activeElement);
+        },
+
         busy(on) {
             const c = ui.cursor;
             c.busyCount = Math.max(0, c.busyCount + (on ? 1 : -1));
+            document.documentElement.toggleAttribute('data-busy', c.busyCount > 0);
             c.resolveAt();
         },
 
@@ -1558,6 +1806,7 @@ Object.assign(ui, {
 
         textAt() {
             const c = ui.cursor;
+            c.hit = { x: c.x, y: c.y };
             const p = document.caretPositionFromPoint?.(c.x, c.y);
             const r = p ? null : document.caretRangeFromPoint?.(c.x, c.y);
             const node = p ? p.offsetNode : r?.startContainer;
@@ -1635,7 +1884,7 @@ Object.assign(ui, {
             c.frame = 0;
             const dt = c.last ? Math.min(64, now - c.last) : 16;
             c.last = now;
-            if (c.prose && !c.selecting && !c.scrolling) {
+            if (c.prose && !c.selecting && !c.scrolling && (c.x !== c.hit.x || c.y !== c.hit.y)) {
                 const t = c.textAt();
                 c.enter(t ? 'text' : 'dot', t);
             }
@@ -1678,11 +1927,13 @@ Object.assign(ui, {
         field: null,
         jump: false,
         follow: false,
+        animating: false,
         frame: 0,
         at: { x: 0, y: 0 },
         watch: null,
         drawable: 'input:not([type]), input[type=text], input[type=password], input[type=search], input[type=email], input[type=url], input[type=tel], textarea:not(.xterm-helper-textarea)',
         moves: new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']),
+        modifiers: new Set(['Shift', 'Meta', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'Fn']),
         copied: ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariantNumeric', 'fontFeatureSettings', 'fontKerning', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textTransform', 'textIndent', 'textAlign', 'tabSize'],
 
         init() {
@@ -1711,6 +1962,7 @@ Object.assign(ui, {
                 k.request();
             }, true);
             document.addEventListener('keydown', (e) => {
+                if (k.modifiers.has(e.key)) return;
                 if (e.target === k.field && k.moves.has(e.key)) k.follow = true;
                 k.request();
             }, true);
@@ -1719,7 +1971,9 @@ Object.assign(ui, {
                 if (e.target === document || e.target.contains(k.field)) k.request();
             }, { capture: true, passive: true });
             const moving = (e) => {
-                if (e.target.contains(k.field)) k.request();
+                if (!e.target.contains(k.field)) return;
+                k.animating = true;
+                k.request();
             };
             document.addEventListener('animationstart', moving, true);
             document.addEventListener('transitionrun', moving, true);
@@ -1731,10 +1985,11 @@ Object.assign(ui, {
             const k = ui.caret;
             if (k.field) k.field.style.caretColor = '';
             k.watch.disconnect();
-            k.field = f?.matches?.(k.drawable) && !f.readOnly && !f.disabled ? f : null;
+            k.field = ui.cursor.drawn && f?.matches?.(k.drawable) && !f.readOnly && !f.disabled ? f : null;
             if (k.field) {
                 k.field.style.caretColor = 'transparent';
                 k.jump = true;
+                k.animating = true;
                 for (let n = k.field.parentElement; n && n !== document.body; n = n.parentElement) k.watch.observe(n);
             }
             k.request();
@@ -1742,6 +1997,7 @@ Object.assign(ui, {
 
         request() {
             const k = ui.caret;
+            if (!k.field && k.el.style.opacity !== '1') return;
             if (!k.frame) k.frame = requestAnimationFrame(() => {
                 k.frame = 0;
                 k.place();
@@ -1758,8 +2014,11 @@ Object.assign(ui, {
             m.style.whiteSpace = area ? 'pre-wrap' : 'pre';
             m.style.overflowWrap = area ? 'break-word' : 'normal';
             const text = f.type === 'password' ? '\u2022'.repeat(f.value.length) : f.value;
-            k.before.nodeValue = text.slice(0, f.selectionEnd);
-            k.after.nodeValue = text.slice(f.selectionEnd);
+            const at = f.selectionEnd;
+            const next = at < text.length && text[at] !== '\n' ? String.fromCodePoint(text.codePointAt(at)) : '';
+            k.before.nodeValue = text.slice(0, at);
+            k.mark.textContent = next || '\u200b';
+            k.after.nodeValue = text.slice(at + next.length);
             const mr = m.getBoundingClientRect();
             const kr = k.mark.getBoundingClientRect();
             return {
@@ -1805,7 +2064,8 @@ Object.assign(ui, {
             k.el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
             k.el.style.opacity = seen ? '1' : '0';
             k.jump = false;
-            if (document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.contains(f) && a.effect.getComputedTiming().endTime !== Infinity)) k.request();
+            k.animating &&= document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.contains(f) && a.effect.getComputedTiming().endTime !== Infinity);
+            if (k.animating) k.request();
         },
     },
 });

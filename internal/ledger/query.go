@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
+
+var amountTerm = regexp.MustCompile(`^(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$`)
 
 func CycleForMonth(year, month, startDay int, label string) CycleInfo {
 	if startDay < 1 || startDay > 31 {
@@ -114,7 +118,7 @@ func (s *spaceStore) listTransactions(q TransactionQuery) (TransactionListResult
 			}
 		}
 		if len(terms) > 0 {
-			mCount, mScore := scoreMultiWordFuzzy(terms, tx)
+			mCount, mScore := scoreSearch(terms, tx)
 			if mCount == 0 {
 				continue
 			}
@@ -203,12 +207,17 @@ func (s *Store) ListTags(spaceID string) ([]string, error) {
 	return tagsOf(all), nil
 }
 
-func scoreMultiWordFuzzy(terms []string, tx Transaction) (int, int) {
+func scoreSearch(terms []string, tx Transaction) (int, int) {
 	haystack := strings.ToLower(tx.Name + " " + tx.Category + " " + strings.Join(tx.Tags, " ") + " " + tx.Notes)
 	matchedWords := 0
 	totalScore := 0
 	for _, term := range terms {
-		s := fuzzyScore(term, haystack)
+		var s int
+		if amountTerm.MatchString(term) {
+			s = numberScore(term, haystack, tx.Amount)
+		} else {
+			s = fuzzyScore(term, haystack)
+		}
 		if s >= 0 {
 			matchedWords++
 			totalScore += s
@@ -217,9 +226,27 @@ func scoreMultiWordFuzzy(terms []string, tx Transaction) (int, int) {
 	return matchedWords, totalScore
 }
 
-func fuzzyScore(query, text string) int {
+func numberScore(term, text string, amount float64) int {
+	v, err := strconv.ParseFloat(strings.ReplaceAll(term, ",", ""), 64)
+	if !strings.Contains(term, ".") {
+		amount = math.Trunc(amount)
+	}
+	if err == nil && amount == v {
+		return 1000
+	}
+	return substringScore(term, text)
+}
+
+func substringScore(query, text string) int {
 	if idx := strings.Index(text, query); idx >= 0 {
 		return 1000 - min(idx, 500)
+	}
+	return -1
+}
+
+func fuzzyScore(query, text string) int {
+	if s := substringScore(query, text); s >= 0 {
+		return s
 	}
 	score := 0
 	ti := 0

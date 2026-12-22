@@ -1,12 +1,12 @@
 # Users and sign-in
 
-Users are the people who record transactions. Only the admin creates them, and nobody can sign up from the sign-in page. Each user manages their own password, 2FA, and agent tokens in **Settings**, under the **Account** tab.
+Only the admin creates users. Each user manages their password, 2FA, and agent tokens in **Settings**, **Account**.
 
 ## Passwords
 
-- **Temporary password:** The admin gets one when creating a user or resetting a password. Signing in with it asks for a new password before the app opens.
+- **Temporary password:** Creating a user or resetting a password gives one, which must be replaced at first sign-in.
 - **Length:** Every password needs at least 12 characters, with no other rules.
-- **Changing it:** **Settings**, **Account** asks for the current password and a new one. Changing it signs out every other device.
+- **Changing it:** Signs out every other device.
 - **Forgotten:** The user asks the admin for a password reset.
 
 ## Lockout
@@ -24,11 +24,11 @@ A sign-in lasts until either limit is hit:
 
 Signing out ends the session on that device only. The admin's **Revoke sessions** ends it on every device.
 
-Sign-in needs HTTPS or `localhost`. [05-exposing.md](05-exposing.md) covers why.
+Sign-in needs [HTTPS or `localhost`](05-exposing.md).
 
 ## Two-factor authentication
 
-2FA is optional and per user. It uses a time-based 6-digit code from any authenticator app.
+2FA is optional and uses 6-digit codes from any authenticator app.
 
 - **Turning it on:** **Settings**, **Account** shows a QR code and a setup key. Entering a code from the app confirms it.
 - **Signing in:** After the password, ExpenseOwl asks for the current code. Three wrong codes restart the sign-in, and the password and code steps together must finish within 5 minutes.

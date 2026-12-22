@@ -1,6 +1,6 @@
 # Migrating from v4
 
-ExpenseOwl 5 is a rewrite and does not read v4 data. Moving over means exporting a CSV from v4 and importing it into a v5 ledger. Recurring rules, the default currency, and the billing cycle start day do not carry over and are set again in v5.
+ExpenseOwl 5 does not read v4 data, so you export a CSV from v4 and import it. Recurring rules, the default currency, and the billing cycle start day are set again by hand.
 
 ## Steps
 
@@ -22,4 +22,4 @@ Keep the v4 backup until the v5 ledger has been checked against it.
 
 ## Several v4 users
 
-v4 was single-user, with one set of data per install. To split it between people, import the CSV into each person's ledger and delete the entries that are not theirs. To keep it shared, import it once into a shared ledger.
+v4 had one set of data per install. Import it once into a shared ledger, or into each person's ledger and delete what is not theirs.

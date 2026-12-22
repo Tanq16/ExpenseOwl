@@ -1,61 +1,36 @@
 # Ledgers
 
-A ledger is one set of books: its transactions, attachments, recurring rules, and settings. Every transaction belongs to exactly one ledger, and every Overview, chart, and export reads one ledger at a time. A ledger is either personal, for one person, or shared, for a group such as a household.
-
-The admin pages call a ledger an "account". Ledgers have nothing to do with bank accounts, and ExpenseOwl never connects to a bank.
-
-## Personal and shared
+A ledger is one set of books with its own transactions, attachments, recurring rules, and settings. The admin pages call it an "account", and it is not connected to any bank.
 
 | | Personal ledger | Shared ledger |
 |---|---|---|
-| Members | Exactly one, its owner | One or more users |
-| Created | With its user, for every new user | With a new user, or from the admin's **Accounts** page |
-| Per user | One | A user can be in any number |
+| Members | Its owner only | One or more users |
+| Created | With every new user | By the admin |
+| Per user | One | Any number |
 | Default name | `Personal` | Chosen at creation |
-| Add or remove members | Never | Admin, at any time |
-| Deleted | When its user is deleted | By the admin, or when its last member is removed |
+| Deleted | With its user | By the admin, or with its last member |
 
-Both kinds work the same inside: same pages, same settings, same features. The only in-app difference is that a shared ledger shows who added each entry and can filter by user.
+A new ledger starts in `USD`, with a billing cycle starting on day 1 and the single category `Uncategorized`.
 
-## What a ledger holds
+## Access
 
-Each ledger keeps its own:
-
-- **Transactions** and their attachments.
-- **Recurring rules** and the entries they generate.
-- **Settings**: default currency, billing cycle start day and label, and categories. These live under the **Ledger** tab in Settings.
-
-Settings belong to the ledger, not the person. In a shared ledger, a change one editing member makes to the currency, cycle, or categories applies to every member. The light or dark theme is the exception, saved per browser.
-
-## Shared ledgers
-
-Each member of a shared ledger has one of two access levels, set by the admin. ExpenseOwl has no owner role inside a ledger.
+The admin sets each shared ledger member's access. A change applies on the member's next request, and the app shows it after a reload.
 
 | Access | The member can |
 |---|---|
-| **Can edit** | Add, edit, and delete any entry, manage recurring rules, change the ledger's settings, import, export, and restore a backup |
-| **View only** | See every page and entry, and export CSV or a ZIP backup. The app hides every control that changes the ledger |
+| **Can edit** | Add, edit, and delete any entry, manage recurring rules, change settings, import, export, and restore a backup |
+| **View only** | See every page and entry, and export CSV or a ZIP backup |
 
-- **Changing access:** The admin changes a member's access on **Accounts** at any time. It applies on the member's next request, and the app shows it after a reload.
-- **Personal ledgers:** The owner always has **Can edit**.
-- **Who added what:** Each entry records the member who created it, shown as their icon. Editing an entry does not change who it belongs to. The Transactions filter can narrow to one member's entries.
-- **Joining:** A user joins when the admin creates them with **Join shared account**, or adds them from **Accounts**. Both ask for the access level. They see the ledger's full history straight away.
-- **Leaving:** Removing a member takes away their access. Their entries stay in the ledger.
-- **Ending:** Removing the last member, or deleting the ledger from **Accounts**, permanently deletes its transactions and attachments.
+A personal ledger's owner always has **Can edit**.
 
-## Using more than one ledger
+## Shared ledger behavior
 
-A user in more than one ledger gets a switcher at the top of the app, listing each ledger with a personal or shared icon. The selected ledger drives every page, and nothing mixes entries across ledgers. A user with a personal ledger and a household ledger records each expense in the ledger it belongs to.
+- **Settings are shared:** Currency, cycle, and categories apply to every member. The light or dark theme stays per browser.
+- **Authors:** Each entry shows who created it, even after someone else edits it, and Transactions can filter by member.
+- **History:** A new member sees the whole ledger.
 
-A user in no ledger sees **No ledger assigned** and can only reach their account settings. Only a user created by an earlier release, which allowed users with no personal ledger, can end up there. The admin fixes it by adding them to a shared ledger. A personal ledger cannot be added later, so a user who needs one is deleted and created again.
+## Several ledgers
 
-## Creating a ledger
+A switcher at the top of the app picks the ledger every page shows. Entries from different ledgers never mix.
 
-| To get | The admin does |
-|---|---|
-| Only a personal ledger for a new person | **Users**, **New User**, **Personal account** |
-| A shared ledger with a new person in it | **Users**, **New User**, **New shared account**, then names it |
-| A new person in an existing shared ledger | **Users**, **New User**, **Join shared account**, then picks the ledger |
-| A shared ledger for people who already exist | **Accounts**, **New shared account**, then names it and ticks its members, who start with **Can edit** |
-
-A new ledger starts empty, in `USD`, with a billing cycle starting on day 1 and the single category `Uncategorized`. Its members set it up from Settings.
+A user created by an earlier release can have no personal ledger, and sees **No ledger assigned** until added to a shared one. Getting a personal ledger means deleting and recreating the user.
